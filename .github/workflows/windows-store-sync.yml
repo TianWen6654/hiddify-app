@@ -23,6 +23,8 @@ permissions:
 
 jobs:
   sync:
+    # Forks need their own Store listing. Manual runs still validate the secret.
+    if: github.event_name != 'schedule' || !github.event.repository.fork || vars.ENABLE_WINDOWS_STORE_SYNC == 'true'
     runs-on: windows-latest
     outputs:
       tag: ${{ steps.target.outputs.tag }}
