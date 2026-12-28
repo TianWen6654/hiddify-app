@@ -68,6 +68,9 @@ Makefile passes the SDK that Flutter wrote in `android/local.properties` (`sdk.d
 - The status goes from `BoxService` through AIDL (`IServiceCallback`) to `MainActivity` and the event
   channels. Alerts cross AIDL as enum ordinals: never reorder `constant/Alert.kt`.
 - Per-app proxy: `VPNService` reads the `per_app_proxy_*` preferences itself.
+- The widget never calls `VpnService.prepare` while it is drawn: that call ends another app's running VPN
+  (`VpnPermission.given` asks AppOps instead).
+- While only the kill switch's block is left, the notification's Stop ends it, also with hold-to-stop.
 - The kill switch is the app's own blocking TUN (`bg/KillSwitch.kt`), not the system's. A block
   put up after the core went down is kept in the native-only `kill_switch_blocked` preference: when
   Android ends the process and restarts the service, `BoxService.restoreBlock` puts it up again
@@ -92,6 +95,10 @@ Makefile passes the SDK that Flutter wrote in `android/local.properties` (`sdk.d
   launcher picks the form by size and the 4x4 shows its own profile list; before, `HomeWidget.pick` picks it
   from the size the launcher reports. Change `room` with the layouts (`res/layout/widget_*.xml`; their `_fa`
   copies come from `tool/gen_widget_fa_layouts.py`).
+- Texts Android shows without the app (the app icon's menu, the launcher's widget list, the notification, the
+  widget before the app ran) are in `res/values/strings.xml` and follow the phone's language, not the app's.
+  `values-fa`, `values-ru` and `values-zh-rCN` translate them, all of them (`android_strings_test.dart`); other
+  languages show English. A text the app has too is the same in `assets/translations`: change both.
 - The widget shows the app's snapshot (`lib/features/home_widget/home_widget_sync.dart`), with the service's
   status when that is newer. A stop takes the connection's keys (server, ping) out of the snapshot, and a
   change made without the app leaves its time as it was, or an old status would win. Its Hi button starts and stops the service without the app. Before the core
@@ -179,17 +186,30 @@ Makefile passes the SDK that Flutter wrote in `android/local.properties` (`sdk.d
 - The faces fit the height iOS gives them (`FittedHiButton`, `LargeFace`): an iPhone SE's and an iPad mini's are
   lower. The gallery, Edit Widget and two VoiceOver texts come from `ios/HiddifyWidget/Localizable.xcstrings`, as iOS
   asks for them without the app; each string's comment is its key in `assets/translations`: change both.
+- The extension hears the running connection from its core (`ConnectionListener`, hiddify-core
+  `v2/hcore/connection_info.go`): the state, the ping, the server and the chain hop, each time one changes, also
+  with the app suspended or closed. It keeps them in the App Group (`WidgetShared.saveConnection`). A new state or
+  server reloads the widget; a new ping alone waits for the widget's next look, every 15 minutes while connected
+  (`reloadPolicy`), as iOS allows a widget a few dozen reloads a day and may put any of them off. A tap that
+  connects waits up to 8 s for the first ping (`WidgetVPN.settled`), within the 20 s, so its free redraw shows it.
 - `WidgetShared.load` alone decides the status shown: the app's snapshot, or the tunnel's status when that is
-  newer and says something else, without the old connection's proxy and ping. A patch from a widget button
+  newer and says something else, without the old connection's proxy and ping; while connected, the connection the
+  tunnel told, when it is newer or the app had no ping yet (`WidgetSnapshot.follow`). A patch from a widget button
   keeps the snapshot's time. Each time the widget is drawn, `WidgetShared.follow` corrects the status by the
   tunnel's real one, since nothing writes "stopped" when iOS ends the extension; "connecting" and
   "disconnecting" get 30 s first.
 - The extension leaves the core's certificate in `grpc/server.pem`, for a widget button that runs without the
   app's own core. While connected without it, the widget's buttons open the app (`WidgetShared.coreReachable`).
 - Known limits: a connect from the widget while the app is closed starts the tunnel with the settings the
-  app last saved, and shows no ping until the app runs again. Both need the core to export them to the
-  tunnel. The 4x2 leaves an active chain to the badge on the Hi button.
+  app last saved. A new ping can show up to a quarter of an hour late, later when iOS puts the look off. The
+  4x2 leaves an active chain to the badge on the Hi button.
 - `VPNManager` owns the VPN profile: the kill switch is `includeAllNetworks`, always-on is On-Demand.
+- `VPNManager` throws what goes wrong, and `MethodHandler` answers the app with its code: `VPN_PERMISSION` (the user, or a
+  restriction, did not let the app add its VPN profile), `SETUP_CONNECTION` or `RESET`. `CoreInterfaceMobile` shows
+  it as the reason that the core stopped. "Reset VPN profile" waits until iOS removed the profile, so a connect
+  after it makes a new one and iOS asks for permission again.
+  A connect that has no profile asks once: `setup`, which runs before each connect, keeps why it failed in `setupError`,
+  and `connect` throws that instead of asking again.
 - iOS keeps APNs out of an `includeAllNetworks` tunnel (`excludeAPNs`, on by default, iOS 16.4+). "Push
   notifications through the VPN" (`kill-switch-apple-push`, off by default; on the kill switch page and in the
   routing options, where turning it on turns the kill switch on too) turns that off, and
@@ -280,8 +300,10 @@ the submodule with `make build-ios-libs`.
 - The root service cannot set the user's system proxy; the app's own core does it
   (`_applyServiceSystemProxy`) and must restore it on stop, service loss and engine crash.
 - The kill switch is a firewall rule held by the service (macOS too, in builds with the tunnel
-  service). It stays through a crash; turning the kill switch off and stopping the service itself
-  remove it. `killSwitchFirewallReconcilerProvider` releases a leftover one, and when the release
+  service). It stays through a crash and a start that failed: a stop the app makes by itself says so
+  (`AdminBgStopRequest.keep_kill_switch`, from the `byUser` that every `CoreInterface.stop` is given), as the
+  service takes any other for the user's and removes the rule. Turning the kill switch off and stopping the
+  service itself remove it too. `killSwitchFirewallReconcilerProvider` releases a leftover one, and when the release
   fails `_releaseFirewall` offers to try again with the administrator prompt.
 - Windows: `windows/runner/` (single instance, the `desktop_status`, `session` and `hotkeys` channels),
   `windows/launcher/` (the portable launcher), `windows/packaging/` (Inno, MSIX); see also
@@ -291,6 +313,8 @@ the submodule with `make build-ios-libs`.
   built the app. Never bundle a fixed copy (a plugin such as `vclibs`): code built with MSVC 14.40 or
   later crashes on its first `std::mutex` lock with an older `msvcp140.dll`, which Windows loads from
   the app's folder before the system's.
+  The portable launcher has none of these DLLs beside it, so it is built with the static runtime (`/MT`) and needs
+  only DLLs of Windows itself; `make windows-zip-release` refuses one that does not.
 - Linux: `linux/main.cc` ends the process with `_exit` once `g_application_run` returns, so no library
   destructor runs while Flutter's and the Go core's threads still use the library (a segfault in NVIDIA's
   EGL on quit). An `atexit` handler or a static destructor never runs: clean up before the window closes.

@@ -514,14 +514,14 @@ abstract class ConfigOptions {
   static final chainStatus = PreferencesNotifier.create<ChainStatus, String>(
     "chain-status",
     ChainStatus.off,
-    mapFrom: ChainStatus.values.byName,
+    mapFrom: ChainStatus.fromStored,
     mapTo: (value) => value.name,
   );
 
   static final extraSecurityPsiphonRegion = PreferencesNotifier.create<PsiphonRegion, String>(
     "extra-security-psiphon-region",
     PsiphonRegion.auto,
-    mapFrom: PsiphonRegion.values.byName,
+    mapFrom: PsiphonRegion.parse,
     mapTo: (value) => value.name,
   );
 
@@ -541,7 +541,7 @@ abstract class ConfigOptions {
   static final unblockerPsiphonRegion = PreferencesNotifier.create<PsiphonRegion, String>(
     "unblocker-psiphon-region",
     PsiphonRegion.auto,
-    mapFrom: PsiphonRegion.values.byName,
+    mapFrom: PsiphonRegion.parse,
     mapTo: (value) => value.name,
   );
 
@@ -727,6 +727,7 @@ abstract class ConfigOptions {
     "unblocker.warp.license-key",
     "lan-sharing-password",
     "app-proxy-secret",
+    "github-proxy",
   };
 
   static final Map<String, StateNotifierProvider<PreferencesNotifier, dynamic>> preferences = {
@@ -783,6 +784,7 @@ abstract class ConfigOptions {
     "lan-sharing-trust-wired": lanSharingTrustWired,
     "local-proxy-auth": localProxyAuth,
     "local-proxy-in-vpn": localProxyInVpn,
+    "enable-fake-dns": enableFakeDns,
     // "enable-dns-routing": enableDnsRouting,
 
     // mux
@@ -803,7 +805,10 @@ abstract class ConfigOptions {
     "tls-tricks.spoof-method": tlsSpoofMethod,
     "tls-tricks.spoof-ttl": tlsSpoofTtl,
 
+    "chain-status": chainStatus,
+
     // EXTRA-SECURITY
+    "extra-security.mode": extraSecurityMode,
     // warp
     "extra-security.warp.license-key": extraSecurityWarpLicenseKey,
     "extra-security.warp.tunnel": extraSecurityWarpTunnel,
@@ -816,6 +821,7 @@ abstract class ConfigOptions {
     "extra-security.profile.id": extraSecurityProfileId,
 
     // UNBLOCKER
+    "unblocker.mode": unblockerMode,
     // warp
     "unblocker.warp.license-key": unblockerWarpLicenseKey,
     "unblocker.warp.tunnel": unblockerWarpTunnel,
@@ -839,6 +845,10 @@ abstract class ConfigOptions {
     // profile
     "unblocker.profile.id": unblockerProfileId,
   };
+
+  /// The options as the user set them, before the kill switch changes any ([singboxConfigOptions]):
+  /// what an options file is made from, or an import would make the kill switch's values the user's own.
+  static final ownSingboxConfigOptions = Provider<SingboxConfigOption>(_singboxConfigOptions);
 
   static final singboxConfigOptions = Provider<SingboxConfigOption>((ref) {
     // final region = ref.watch(Preferences.region);
@@ -882,7 +892,7 @@ abstract class ConfigOptions {
     //   _ => <SingboxRule>[],
     // };
 
-    final options = _singboxConfigOptions(ref);
+    final options = ref.watch(ownSingboxConfigOptions);
     // the kill switch is the VPN's: where there is none, it would only fail the connection
     return ref.watch(killSwitch) && PlatformUtils.hasVpn
         ? SingboxConfigOption.fromJson(
@@ -897,7 +907,9 @@ abstract class ConfigOptions {
 
   static SingboxConfigOption _singboxConfigOptions(Ref ref) {
     final mode = ref.watch(serviceMode);
-    final appProxy = ref.watch(appProxyProvider);
+    final appProxy = PlatformUtils.isAndroid || ref.watch(defaultOutbound) == DefaultOutbound.block
+        ? ref.watch(appProxyProvider)
+        : null;
     final level = ref.watch(logLevel);
     // a trace session's end goes with trace only: the session starts before the level changes and
     // ends after it changes back, so each is one change of these options, one reconnect
@@ -979,6 +991,7 @@ abstract class ConfigOptions {
       // ),
       tlsTricks: SingboxTlsTricks(
         enableFragment: ref.watch(enableTlsFragment),
+        fragmentPackets: ref.watch(fragmentPackets),
         fragmentSize: ref.watch(tlsFragmentSize),
         fragmentSleep: ref.watch(tlsFragmentSleep),
         mixedSniCase: ref.watch(enableTlsMixedSniCase),
@@ -1101,7 +1114,9 @@ class ConfigOptionRepository with ExceptionHandler, InfraLogger {
   /// rules or the region rule of the routing list. Without these, a proxy-mode app, a route around
   /// the TUN or a site of the region shows the user's own network. With [customRouting] the user
   /// has agreed that the sites their routing sends direct see their IP, so the region stays; that
-  /// traffic leaves from the core's own sockets, which the kill switch lets out. With [applePush],
+  /// traffic leaves from the core's own sockets, which the kill switch lets out. Without it, the
+  /// traffic no rule matches takes the proxy also where the user chose direct (`default-outbound`),
+  /// and connections with no owning app do not go around it (`unowned-tun`). With [applePush],
   /// Apple's push notifications take the proxy before any rule of the list ([_applePushRules]).
   @visibleForTesting
   static Map<String, dynamic> withKillSwitch(
@@ -1125,7 +1140,11 @@ class ConfigOptionRepository with ExceptionHandler, InfraLogger {
       'enable-tun': true,
       'set-system-proxy': false,
       'strict-route': true,
-      if (!customRouting) 'region': Region.other.name,
+      if (!customRouting) ...{
+        'region': Region.other.name,
+        if (options['default-outbound'] == DefaultOutbound.direct.key) 'default-outbound': DefaultOutbound.proxy.key,
+        if (options['unowned-tun'] == UnownedTun.bypass.key) 'unowned-tun': UnownedTun.off.key,
+      },
       if (rules != null) 'route-rule': {...?routing, 'rules': rules},
     };
   }

@@ -33,10 +33,12 @@ class CoreInterfaceDesktopTun extends CoreInterfaceDesktop {
     @visibleForTesting int servicePort = 18020,
     @visibleForTesting String? serviceDataDir,
     @visibleForTesting Directory? workingDirectory,
+    @visibleForTesting Future<void> Function(List<String> args)? runCli,
   }) : _servicePort = servicePort,
        _servicePortInUse = servicePort,
        _serviceDataDir = serviceDataDir,
        _workingDirectory = workingDirectory,
+       _cliRunner = runCli,
        super(port: 17078) {
     _status.listen((status) {
       if (status is CoreStarted && _usingAdminBg) {
@@ -49,6 +51,7 @@ class CoreInterfaceDesktopTun extends CoreInterfaceDesktop {
 
   final int _servicePort;
   final String? _serviceDataDir;
+  final Future<void> Function(List<String> args)? _cliRunner;
   final _status = BehaviorSubject<CoreStatus>.seeded(const CoreStatus.stopped());
   final _clientChanges = StreamController<void>.broadcast();
   ClientChannel? _serviceChannel;
@@ -72,6 +75,12 @@ class CoreInterfaceDesktopTun extends CoreInterfaceDesktop {
   Timer? _serviceWatch;
   ServiceWatch _serviceHealth = ServiceWatch();
   bool _checkingService = false;
+  // counts the calls of stop: a start the user stopped meanwhile did not fail by itself
+  int _stops = 0;
+  // counts the starts and restarts: one that ends after a newer one began leaves everything to that one
+  int _starts = 0;
+  // the start that is on its way in the VPN service; null when there is none
+  int? _serviceStart;
 
   /// When true, start via admin_bgservice even in proxy mode (Mode C prefer-admin).
   bool useAdminBgService = false;
@@ -175,7 +184,10 @@ class CoreInterfaceDesktopTun extends CoreInterfaceDesktop {
     // them the waiting dialog never showed while the system asked for the password (hiddify-app#2582)
     final adminBgChosen = useAdminBgService;
     final wrap = wrapAdminElevation;
-    await stop();
+    final stops = _stops;
+    final start = ++_starts;
+    await stop(byUser: false);
+    _checkStart(start, stops);
     useAdminBgService = adminBgChosen;
 
     final wantAdminBg = useAdminBgService || options.enableTun;
@@ -191,6 +203,7 @@ class CoreInterfaceDesktopTun extends CoreInterfaceDesktop {
           StartRequest(configPath: path, configName: name, disableMemoryLimit: disableMemoryLimit),
         ),
       );
+      _checkStart(start, stops);
       _status.add(const CoreStatus.started());
       return;
     }
@@ -209,35 +222,57 @@ class CoreInterfaceDesktopTun extends CoreInterfaceDesktop {
             StartRequest(configPath: path, configName: name, disableMemoryLimit: disableMemoryLimit),
           ),
         );
+        _checkStart(start, stops);
         _status.add(const CoreStatus.started());
       } catch (error) {
-        _status.add(CoreStatus.stopped(message: error.toString()));
+        if (_starts == start) {
+          _status.add(_stops != stops ? const CoreStatus.stopped() : CoreStatus.stopped(message: error.toString()));
+        }
         rethrow;
       }
       return;
     }
 
     _status.add(const CoreStatus.starting());
+    _serviceStart = start;
     try {
+      void check() => _checkStart(start, stops);
       final ensure = _isAppImage
           ? _startAppImageServiceAndAttach(
               path: path,
               name: name,
               options: options,
               disableMemoryLimit: disableMemoryLimit,
+              check: check,
             )
-          : _ensureAdminBgAndAttach(path: path, name: name, options: options, disableMemoryLimit: disableMemoryLimit);
+          : _ensureAdminBgAndAttach(
+              path: path,
+              name: name,
+              options: options,
+              disableMemoryLimit: disableMemoryLimit,
+              check: check,
+            );
       if (wrap != null) {
         final ok = await wrap(ensure);
         if (!ok) throw const AdminPermissionRefused();
       } else {
         await ensure;
       }
+      check();
       _status.add(const CoreStatus.started());
     } catch (error) {
-      await _abandonVpnStart(error);
+      await _abandonVpnStart(error, start, stops);
       rethrow;
+    } finally {
+      if (_serviceStart == start) _serviceStart = null;
     }
+  }
+
+  /// Ends a start that is no longer wanted: a newer one began, or the user stopped it, though the service or the
+  /// engine may have started it all the same ([_abandonVpnStart] stops that then).
+  void _checkStart(int start, int stops) {
+    if (_starts != start) throw StateError('Another connection was started meanwhile.');
+    if (_stops != stops) throw StateError('Stopped by the user while it started.');
   }
 
   /// The core a connection outside the VPN service runs in: the engine's own process, which has
@@ -258,6 +293,7 @@ class CoreInterfaceDesktopTun extends CoreInterfaceDesktop {
     required String name,
     required SingboxConfigOption options,
     required bool disableMemoryLimit,
+    required void Function() check,
   }) async {
     final workingDirectory = _workingDirectory;
     if (workingDirectory == null) throw StateError('Set up the core before starting VPN mode.');
@@ -306,6 +342,7 @@ class CoreInterfaceDesktopTun extends CoreInterfaceDesktop {
     if (secret.length < 32) {
       throw StateError('The VPN service secret is missing. Reinstall the VPN service.');
     }
+    check();
     await _attachService(_servicePort, secret, readServiceCertificate(_dataDir), options);
   }
 
@@ -317,6 +354,7 @@ class CoreInterfaceDesktopTun extends CoreInterfaceDesktop {
     required String name,
     required SingboxConfigOption options,
     required bool disableMemoryLimit,
+    required void Function() check,
   }) async {
     final workingDirectory = _workingDirectory;
     if (workingDirectory == null) throw StateError('Set up the core before starting VPN mode.');
@@ -341,7 +379,7 @@ class CoreInterfaceDesktopTun extends CoreInterfaceDesktop {
           configContent: snapshot.$1,
           configName: name,
           settingsJson: jsonEncode(options.toJson()),
-          resources: snapshot.$2,
+          resources: snapshot.$2.entries,
           disableMemoryLimit: disableMemoryLimit,
           ownerPid: pid,
           proxyOnly: !options.enableTun,
@@ -350,6 +388,7 @@ class CoreInterfaceDesktopTun extends CoreInterfaceDesktop {
     } finally {
       unawaited(channel.shutdown());
     }
+    check();
     await _attachService(service.port, service.secret, service.certificate, options);
   }
 
@@ -427,6 +466,7 @@ class CoreInterfaceDesktopTun extends CoreInterfaceDesktop {
     // a stop or a restart under way changed the status: the loss is theirs to report
     if (!_usingAdminBg || _status.value is! CoreStarted) return;
     _unwatchService();
+    final stops = _stops;
     final lost = _serviceChannel;
     _serviceChannel = null;
     _usingAdminBg = false;
@@ -434,7 +474,7 @@ class CoreInterfaceDesktopTun extends CoreInterfaceDesktop {
     await _restoreServiceSystemProxy();
     if (stopEngine) {
       try {
-        await _stopServiceEngine(lost);
+        await _stopServiceEngine(lost, byUser: _stops != stops);
       } catch (error) {
         loggy.debug('stopping the engine of a lost VPN service: $error');
       }
@@ -446,16 +486,22 @@ class CoreInterfaceDesktopTun extends CoreInterfaceDesktop {
 
   /// Stops the service's engine: through the CLI for the installed service (which the CLI may need
   /// to reach first), over the API for the AppImage's, whose CLI is not reachable from outside it.
-  Future<void> _stopServiceEngine(ClientChannel? channel) async {
+  ///
+  /// The user's stop removes the kill switch's firewall. When the app stops the engine by itself (not
+  /// [byUser]), it stays: the user still counts on it (hiddify-app#3106).
+  Future<void> _stopServiceEngine(ClientChannel? channel, {required bool byUser}) async {
     if (_isAppImage) {
-      if (channel == null) return;
+      if (channel == null) {
+        await _askService((client) => client.stop(AdminBgStopRequest(keepKillSwitch: !byUser)));
+        return;
+      }
       await HiddifyAdminBGClient(
         channel,
         options: CallOptions(metadata: {'x-hiddify-secret': _secret}),
-      ).stop(Empty()).timeout(const Duration(seconds: 10));
+      ).stop(AdminBgStopRequest(keepKillSwitch: !byUser)).timeout(const Duration(seconds: 10));
       return;
     }
-    await _runCli(['admin_bgservice', 'disconnect']);
+    await _runCli(['admin_bgservice', 'disconnect', if (!byUser) 'keep-killswitch']);
   }
 
   /// The service runs as root and cannot set the user's system proxy (the user's desktop session,
@@ -533,13 +579,16 @@ class CoreInterfaceDesktopTun extends CoreInterfaceDesktop {
     final options = _options;
     // a connection moving out of the service (a VPN switched to a proxy mode) starts anew
     if (!_usingAdminBg || options == null || !(useAdminBgService || options.enableTun)) return null;
+    final stops = _stops;
+    final start = ++_starts;
     _status.add(const CoreStatus.starting());
     try {
       final restarted = await _sendToService(path, name, disableMemoryLimit, restart: true);
+      _checkStart(start, stops);
       if (restarted) _status.add(const CoreStatus.started());
       return restarted;
     } catch (error) {
-      await _abandonVpnStart(error);
+      await _abandonVpnStart(error, start, stops);
       rethrow;
     }
   }
@@ -557,7 +606,7 @@ class CoreInterfaceDesktopTun extends CoreInterfaceDesktop {
       configContent: snapshot.$1,
       configName: name,
       settingsJson: jsonEncode(options.toJson()),
-      resources: snapshot.$2,
+      resources: snapshot.$2.entries,
       disableMemoryLimit: disableMemoryLimit,
       ownerPid: pid,
       proxyOnly: !options.enableTun,
@@ -597,14 +646,21 @@ class CoreInterfaceDesktopTun extends CoreInterfaceDesktop {
   }
 
   /// Tears down a partial VPN connect so the UI never stays Connected/Starting.
-  Future<void> _abandonVpnStart(Object error) async {
+  ///
+  /// [stops] is [_stops] as the start began. A start the user stopped since, or whose administrator
+  /// prompt they refused, ends as their stop; any other failed by itself, and the kill switch holds.
+  ///
+  /// [start] is its number: once a newer start began, the service and all of the state are that one's.
+  Future<void> _abandonVpnStart(Object error, int start, int stops) async {
+    if (_starts != start) return;
     await _restoreServiceSystemProxy();
+    if (_starts != start) return;
     final failedChannel = _serviceChannel;
     _serviceChannel = null;
     _usingAdminBg = false;
     _useBgClient(fgClient);
     try {
-      await _stopServiceEngine(failedChannel);
+      await _stopServiceEngine(failedChannel, byUser: _stops != stops || error is AdminPermissionRefused);
     } catch (_) {}
     if (failedChannel != null) {
       unawaited(() async {
@@ -613,8 +669,11 @@ class CoreInterfaceDesktopTun extends CoreInterfaceDesktop {
         } catch (_) {}
       }());
     }
+    if (_starts != start) return;
     final message = error.toString();
-    _status.add(CoreStatus.stopped(alert: CoreAlert.startFailed, message: message));
+    _status.add(
+      _stops != stops ? const CoreStatus.stopped() : CoreStatus.stopped(alert: CoreAlert.startFailed, message: message),
+    );
     loggy.warning('VPN start failed: $message');
   }
 
@@ -648,6 +707,7 @@ class CoreInterfaceDesktopTun extends CoreInterfaceDesktop {
   }
 
   Future<void> _runCli(List<String> args) async {
+    if (_cliRunner case final run?) return run(args);
     final result = await Process.run(_cliPath, args);
     if (result.exitCode != 0) {
       final message = result.stderr.toString().trim();
@@ -664,7 +724,8 @@ class CoreInterfaceDesktopTun extends CoreInterfaceDesktop {
   }
 
   @override
-  Future<bool> stop() async {
+  Future<bool> stop({required bool byUser}) async {
+    if (byUser) _stops++;
     _status.add(const CoreStatus.stopping());
     final wasAdminBg = _usingAdminBg;
     await _restoreServiceSystemProxy();
@@ -676,10 +737,14 @@ class CoreInterfaceDesktopTun extends CoreInterfaceDesktop {
     _useBgClient(fgClient);
     if (wasAdminBg) {
       try {
-        await _stopServiceEngine(old);
+        await _stopServiceEngine(old, byUser: byUser);
       } catch (error) {
         loggy.warning('stopping the VPN service failed: $error');
       }
+    } else if (byUser && (_serviceStart != null || !killSwitchNeverSet(_dataDir))) {
+      // a start on its way there is given up; and when the app stopped the engine by itself before, the kill
+      // switch's firewall stayed, which the user's stop ends
+      await _askService((client) => client.stop(AdminBgStopRequest()));
     }
     if (old != null) {
       unawaited(() async {
@@ -725,7 +790,7 @@ class CoreInterfaceDesktopTun extends CoreInterfaceDesktop {
 
   @override
   Future<bool> resetTunnel() async {
-    await stop();
+    await stop(byUser: true);
     return true;
   }
 

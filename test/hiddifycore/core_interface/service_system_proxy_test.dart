@@ -6,6 +6,7 @@ import 'package:grpc/grpc.dart' hide Response;
 import 'package:hiddify/core/preferences/preferences_provider.dart';
 import 'package:hiddify/features/route_rules/notifier/rules_notifier.dart';
 import 'package:hiddify/features/settings/data/config_option_repository.dart';
+import 'package:hiddify/hiddifycore/core_interface/admin_permission_refused.dart';
 import 'package:hiddify/hiddifycore/core_interface/core_interface_desktop_tun.dart';
 import 'package:hiddify/hiddifycore/generated/v2/config/route_rule.pb.dart';
 import 'package:hiddify/hiddifycore/generated/v2/hcommon/common.pb.dart';
@@ -32,6 +33,7 @@ void main() {
   late CoreInterfaceDesktopTun interface;
   late SingboxConfigOption options;
   late List<CoreStatus> statuses;
+  late List<List<String>> cli;
   late StreamSubscription<CoreStatus> subscription;
 
   setUp(() async {
@@ -49,10 +51,12 @@ void main() {
       port: coreServer.port!,
       options: const ChannelOptions(credentials: ChannelCredentials.insecure()),
     );
+    cli = [];
     interface = CoreInterfaceDesktopTun(
       servicePort: serviceServer.port!,
       serviceDataDir: dir.path,
       workingDirectory: dir,
+      runCli: (args) async => cli.add(args),
     );
     interface.fgClient = CoreClient(coreChannel);
     interface.bgClient = interface.fgClient;
@@ -74,7 +78,7 @@ void main() {
   tearDown(() async {
     service.release();
     await subscription.cancel();
-    await interface.stop();
+    await interface.stop(byUser: true);
     await interface.dispose();
     await coreChannel.shutdown();
     await coreServer.shutdown();
@@ -101,7 +105,7 @@ void main() {
     expect(core.systemProxy, ['127.0.0.1:12334']);
     expect(statuses.last, isA<CoreStarted>());
 
-    await interface.stop();
+    await interface.stop(byUser: true);
     expect(core.systemProxy, ['127.0.0.1:12334', 'off']);
   });
 
@@ -111,7 +115,7 @@ void main() {
     // a check is waiting for its answer when the stop comes
     final asked = service.asked;
     await _until(() => service.asked > asked);
-    await interface.stop();
+    await interface.stop(byUser: true);
     service.release();
     await Future<void>.delayed(const Duration(seconds: 3));
     expect(core.systemProxy, isEmpty);
@@ -124,7 +128,7 @@ void main() {
     core.holdSet = Completer<void>();
     service.release();
     await _until(() => core.setting);
-    final stopped = interface.stop();
+    final stopped = interface.stop(byUser: true);
     await Future<void>.delayed(const Duration(milliseconds: 300));
     core.holdSet!.complete();
     await stopped;
@@ -136,6 +140,118 @@ void main() {
     await expectLater(start(tun: false), throwsA(predicate((e) => '$e'.contains('did not answer in time'))));
     await pumpEventQueue();
     expect(statuses.last, isA<CoreStopped>());
+  });
+
+  // hiddify-app#3106: the service took the app's cleaning up for the user's stop, and removed the
+  // kill switch's firewall
+  test('a start that fails keeps the kill switch, the stop of the user does not', () async {
+    service.fail = true;
+    await expectLater(start(tun: true), throwsA(isA<GrpcError>()));
+    expect(cli, [
+      ['admin_bgservice', 'disconnect', 'keep-killswitch'],
+    ]);
+    await pumpEventQueue();
+    expect(statuses.last, isA<CoreStopped>());
+
+    service.fail = false;
+    cli.clear();
+    await start(tun: true);
+    await interface.stop(byUser: true);
+    expect(cli, [
+      ['admin_bgservice', 'disconnect'],
+    ]);
+  });
+
+  // its core failed, or the VPN starts again: the service heard the user's stop, and 5 seconds later
+  // the computer was online without the VPN
+  test('a stop the app makes by itself keeps the kill switch', () async {
+    await start(tun: true);
+    await start(tun: true);
+    await interface.stop(byUser: false);
+    expect(cli, [
+      ['admin_bgservice', 'disconnect', 'keep-killswitch'],
+      ['admin_bgservice', 'disconnect', 'keep-killswitch'],
+    ]);
+  });
+
+  test('the user stopping after the app did releases the kill switch', () async {
+    if (!Platform.isWindows) Process.runSync('chmod', ['711', dir.path]); // as the service makes it
+    await start(tun: true);
+    await interface.stop(byUser: false);
+    await interface.stop(byUser: true);
+    expect(service.stops, 0, reason: 'no rule was ever set');
+
+    await File('${dir.path}/killswitch.json').writeAsString('{}');
+    await interface.stop(byUser: false);
+    expect(service.stops, 0);
+    await interface.stop(byUser: true);
+    expect(service.stops, 1);
+  });
+
+  test('a start that works although the user stopped it is stopped', () async {
+    core.holdEnsure = Completer<void>();
+    final started = expectLater(start(tun: true), throwsA(anything));
+    await _until(() => core.ensuring);
+    await interface.stop(byUser: true);
+    core.holdEnsure!.complete();
+    await started;
+    await pumpEventQueue();
+    expect(cli, [
+      ['admin_bgservice', 'disconnect'],
+    ]);
+    expect(statuses.last, const CoreStatus.stopped(), reason: 'no error: the user asked for it');
+  });
+
+  // the first start, ending late, took the second one's connection down as "stopped by the user"
+  for (final late in ['while the second starts', 'once the second runs']) {
+    test('disconnect and connect again: the first start ends $late', () async {
+      final first = core.holdEnsure = Completer<void>();
+      final started = expectLater(start(tun: true), throwsA(anything));
+      await _until(() => core.ensuring);
+      await interface.stop(byUser: true);
+      expect(service.stops, 1, reason: 'the start on its way in the service is given up');
+
+      core.ensuring = false;
+      final second = core.holdEnsure = Completer<void>();
+      final again = start(tun: true);
+      await _until(() => core.ensuring);
+      if (late == 'while the second starts') {
+        first.complete();
+        await started;
+        second.complete();
+        await again;
+      } else {
+        second.complete();
+        await again;
+        first.complete();
+        await started;
+      }
+      await pumpEventQueue();
+      expect(cli, isEmpty);
+      expect(interface.usesVpnService, isTrue);
+      expect(statuses.last, isA<CoreStarted>());
+    });
+  }
+
+  test('a start the user stopped before it failed ends as their stop', () async {
+    core.holdEnsure = Completer<void>();
+    final started = expectLater(start(tun: true), throwsA(anything));
+    await _until(() => core.ensuring);
+    await interface.stop(byUser: true);
+    service.fail = true;
+    core.holdEnsure!.complete();
+    await started;
+    expect(cli, [
+      ['admin_bgservice', 'disconnect'],
+    ]);
+  });
+
+  test('a refused administrator prompt is the choice of the user', () async {
+    core.progress = EnsureAdminBgServiceProgress.ENSURE_ADMIN_BG_FAILED_PERMISSION_DENIED;
+    await expectLater(start(tun: true), throwsA(isA<AdminPermissionRefused>()));
+    expect(cli, [
+      ['admin_bgservice', 'disconnect'],
+    ]);
   });
 }
 
@@ -155,6 +271,9 @@ class _NoRules extends RulesNotifier {
 class _Service extends HiddifyAdminBGServiceBase {
   Completer<void>? _held;
   int asked = 0;
+  /// The user's stops asked over the API.
+  int stops = 0;
+  bool fail = false;
 
   void hold() => _held = Completer<void>();
 
@@ -164,8 +283,15 @@ class _Service extends HiddifyAdminBGServiceBase {
   }
 
   @override
+  Future<AdminBgResponse> stop(ServiceCall call, AdminBgStopRequest request) async {
+    if (!request.keepKillSwitch) stops++;
+    return AdminBgResponse(message: 'OK');
+  }
+
+  @override
   Future<AdminBgResponse> status(ServiceCall call, Empty request) async {
     asked++;
+    if (fail) throw const GrpcError.unavailable('the service went away');
     await _held?.future;
     return AdminBgResponse(message: 'started', systemProxy: '127.0.0.1:12334');
   }
@@ -179,6 +305,9 @@ class _Core extends CoreServiceBase {
   final systemProxy = <String>[];
   Completer<void>? holdSet;
   bool setting = false;
+  Completer<void>? holdEnsure;
+  bool ensuring = false;
+  EnsureAdminBgServiceProgress progress = EnsureAdminBgServiceProgress.ENSURE_ADMIN_BG_SERVICE_CONNECTED;
 
   @override
   Future<Response> setSystemProxyEnabled(ServiceCall call, SetSystemProxyEnabledRequest request) async {
@@ -191,10 +320,11 @@ class _Core extends CoreServiceBase {
   }
 
   @override
-  Stream<EnsureAdminBgServiceEvent> ensureAdminBgService(ServiceCall call, EnsureAdminBgServiceRequest request) =>
-      Stream.value(
-        EnsureAdminBgServiceEvent(progress: EnsureAdminBgServiceProgress.ENSURE_ADMIN_BG_SERVICE_CONNECTED),
-      );
+  Stream<EnsureAdminBgServiceEvent> ensureAdminBgService(ServiceCall call, EnsureAdminBgServiceRequest request) async* {
+    ensuring = true;
+    await holdEnsure?.future;
+    yield EnsureAdminBgServiceEvent(progress: progress);
+  }
 
   @override
   Future<CoreInfoResponse> changeHiddifySettings(ServiceCall call, ChangeHiddifySettingsRequest request) async =>

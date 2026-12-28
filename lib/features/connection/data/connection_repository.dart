@@ -38,7 +38,11 @@ abstract interface class ConnectionRepository {
   /// Whether the core is applying a new config without a restart; the connection stays up
   /// (watchConnectionStatus keeps reporting it as connected).
   TaskEither<ConnectionFailure, Unit> connect(ProfileEntity activeProfile, bool disableMemoryLimit);
-  TaskEither<ConnectionFailure, Unit> disconnect();
+  /// [byUser] false when the app connects again right after: the kill switch's firewall stays.
+  TaskEither<ConnectionFailure, Unit> disconnect({bool byUser = true});
+
+  /// Removes the kill switch's firewall that a stop of the app's own left in place; nothing where there is none.
+  Future<void> releaseKillSwitch();
   TaskEither<ConnectionFailure, Unit> reconnect(
     ProfileEntity activeProfile,
     bool disableMemoryLimit, {
@@ -302,7 +306,7 @@ class ConnectionRepositoryImpl with ExceptionHandler, InfraLogger implements Con
     try {
       if (await dialogs.runWhileVpnAdminWaiting(core.installAdminBgService())) return true;
       try {
-        await core.stop();
+        await core.stop(byUser: true);
       } catch (_) {}
       return false;
     } catch (error) {
@@ -350,7 +354,13 @@ class ConnectionRepositoryImpl with ExceptionHandler, InfraLogger implements Con
   }
 
   @override
-  TaskEither<ConnectionFailure, Unit> disconnect() => singbox.stop().mapLeft(UnexpectedConnectionFailure.new);
+  TaskEither<ConnectionFailure, Unit> disconnect({bool byUser = true}) =>
+      singbox.stop(byUser: byUser).mapLeft(UnexpectedConnectionFailure.new);
+
+  @override
+  Future<void> releaseKillSwitch() async {
+    if (singbox.core.hasKillSwitchFirewall) await singbox.core.releaseKillSwitchFirewall();
+  }
 
   static String _serviceMode(SingboxConfigOption options) =>
       options.routerMode ? 'router' : (options.enableTun ? 'vpn' : (options.setSystemProxy ? 'system-proxy' : 'proxy'));
@@ -375,7 +385,8 @@ class ConnectionRepositoryImpl with ExceptionHandler, InfraLogger implements Con
           after != null &&
           _serviceMode(before) != _serviceMode(after)) {
         loggy.info("service mode changed from ${_serviceMode(before)} to ${_serviceMode(after)}, reconnecting");
-        return disconnect().flatMap((_) => connect(activeProfile, disableMemoryLimit));
+        // a mode without the kill switch was the user's choice, which ends it
+        return disconnect(byUser: !(after.enableTun && after.killSwitch)).flatMap((_) => connect(activeProfile, disableMemoryLimit));
       }
       // an app that runs as administrator has its VPN in its own engine, where nothing sets the kill
       // switch's firewall: turned on now, it moves the VPN to the service
@@ -386,7 +397,7 @@ class ConnectionRepositoryImpl with ExceptionHandler, InfraLogger implements Con
               after.killSwitchFirewall &&
               !core.usesVpnService) {
         loggy.info("the kill switch's firewall was turned on, reconnecting through the VPN service");
-        return disconnect().flatMap((_) => connect(activeProfile, disableMemoryLimit));
+        return disconnect(byUser: false).flatMap((_) => connect(activeProfile, disableMemoryLimit));
       }
       final path = profilePathResolver.file(activeProfile.id).path;
       // hot reload when possible, restart otherwise

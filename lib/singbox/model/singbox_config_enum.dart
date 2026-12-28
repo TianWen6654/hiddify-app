@@ -293,7 +293,12 @@ enum ChainStatus {
 
   const ChainStatus(this.key);
 
+
   final String key;
+
+  /// The status saved as [value]: its name, or its key in an options file.
+  static ChainStatus fromStored(String value) =>
+      values.firstWhere((e) => e.name == value || e.key == value, orElse: () => off);
 
   bool isOff() => this == off;
   bool isUnblocker() => this == unblocker;
@@ -316,8 +321,9 @@ enum ChainMode {
   static const selectable = [psiphon, warp, profile];
 
   // A stored mode that is no longer selectable falls back to [fallback].
+  // [name] is the core's key in an options file.
   static ChainMode fromStored(String name, ChainMode fallback) {
-    final mode = ChainMode.values.asNameMap()[name];
+    final mode = ChainMode.values.asNameMap()[name] ?? fromKey(name);
     return mode != null && selectable.contains(mode) ? mode : fallback;
   }
 
@@ -438,6 +444,9 @@ enum PsiphonRegion {
   unitedStates('US');
 
   const PsiphonRegion(this.key);
+
+  /// The region stored as its name, or exported in an options file as its [key].
+  static PsiphonRegion parse(String text) => values.firstWhere((e) => e.key == text, orElse: () => values.byName(text));
 
   final String key;
 

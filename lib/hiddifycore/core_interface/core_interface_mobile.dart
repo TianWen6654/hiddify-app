@@ -258,18 +258,27 @@ class CoreInterfaceMobile extends CoreInterface with InfraLogger {
   Future<CoreStatus> setupBackground(String path, String name) async {
     // Stop any previous VPN gRPC server. A stuck port is logged but start is
     // still attempted — Android waits out Stopping before the core's setup.
-    if (!await stop()) {
+    if (!await stop(byUser: false)) {
       loggy.warning('previous background core still closing; starting anyway');
     }
     await _freeBackgroundPort();
     _status.clean();
-    await methodChannel.invokeMethod('start', {
-      'path': path,
-      'name': name,
-      'grpcPort': portBack,
-      'startBg': true,
-      'debug': _debug,
-    });
+    try {
+      await methodChannel.invokeMethod('start', {
+        'path': path,
+        'name': name,
+        'grpcPort': portBack,
+        'startBg': true,
+        'debug': _debug,
+      });
+    } on PlatformException catch (e) {
+      // iOS did not take the VPN profile or did not start the tunnel, and says why
+      loggy.warning('the VPN was not started: ${e.code}: ${e.message}');
+      return CoreStatus.stopped(
+        alert: e.code == 'VPN_PERMISSION' ? CoreAlert.requestVPNPermission : CoreAlert.startService,
+        message: e.message,
+      );
+    }
     _startHangCheck?.cancel();
     _startHangCheck = Timer(_startHangCheckAfter, _checkForHang);
 
@@ -297,7 +306,10 @@ class CoreInterfaceMobile extends CoreInterface with InfraLogger {
 
     if (!await waitUntilPort(portBack, true, null)) {
       await stopMethodChannel();
-      return const CoreStatus.stopped(alert: CoreAlert.startService, message: 'starting background core...');
+      return const CoreStatus.stopped(
+        alert: CoreAlert.startService,
+        message: 'the VPN service started, but its core did not answer',
+      );
     }
 
     return const CoreStarted();
@@ -374,7 +386,7 @@ class CoreInterfaceMobile extends CoreInterface with InfraLogger {
   }
 
   @override
-  Future<bool> stop() async {
+  Future<bool> stop({required bool byUser}) async {
     // Always ask the platform to stop: on iOS the tunnel can be up while the
     // extension gRPC port is unreachable (new app process / mTLS key), and
     // skipping disconnect left the VPN stuck in Settings.
