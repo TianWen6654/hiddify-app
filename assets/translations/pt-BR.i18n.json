@@ -178,6 +178,7 @@
         "untested": "falta testar…",
         "modeTop": "Top $keep",
         "modeWorking": "Só os que funcionam",
+        "modeWorkingMax": "Funcionando · até $n",
         "modeChosen": "Suas escolhas",
         "onlyAnswer": "Top $keep · só $n respondem",
         "working": "funcionando",
@@ -188,6 +189,11 @@
         "failed": "Não foi possível iniciar o teste de velocidade",
         "hint": "Toque: velocidade de upload · Segure: velocidade de download",
         "hintBoth": "Toque: as duas velocidades · Segure: velocidade de download"
+      },
+      "speedCheck": {
+        "title": "Verificação automática de velocidade",
+        "passed": "Aprovado em ${seconds} s",
+        "failed": "Reprovado"
       },
       "speedTest": {
         "title": "Teste de velocidade",
@@ -213,6 +219,7 @@
         "which": "Quais proxies",
         "shown": "Exibidos ($n)",
         "chosen": "Escolhidos ($n)",
+        "untested": "Não testados ($n)",
         "parallel": "Proxies ao mesmo tempo",
         "parallelNote": "Testar vários ao mesmo tempo é mais rápido, mas eles dividem sua internet e cada um mostra uma velocidade menor. Um de cada vez é o mais preciso."
       },
@@ -292,6 +299,7 @@
         "clipboardTip": "Um link, uma configuração ou uma imagem de código QR · $shortcut",
         "fileTip": "Um arquivo de perfil ou uma imagem de código QR",
         "screenTip": "Escolha um código QR na tela",
+        "clipboardNoText": "Primeiro copie um link ou uma configuração",
         "clipboardEmpty": "Primeiro copie um link, uma configuração ou uma imagem de código QR",
         "fileEmpty": "Nenhum perfil ou código QR neste arquivo"
       },
@@ -379,7 +387,9 @@
         "adminPreferenceAskEachTime": "Perguntar sempre",
         "adminPreferencePreferAdmin": "Sempre usar a permissão de administrador",
         "adminPreferencePreferNoAdmin": "Sempre continuar sem permissão de administrador",
-        "adminPreferenceReset": "Perguntar sempre sobre a permissão de administrador"
+        "adminPreferenceReset": "Perguntar sempre sobre a permissão de administrador",
+        "chainAppSetting": "Configuração do app ($value)",
+        "chainProfileDefault": "Padrão do perfil ($value)"
       },
       "filter": {
         "keepNames": "Somente nomes correspondentes",
@@ -465,7 +475,10 @@
         "alwaysOnVpn": "VPN sempre ativa",
         "actionAtClosing": "Ao fechar a janela",
         "autoStart": "Iniciar com o sistema",
+        "autoStartMsg": "Conecta de novo se estava conectado quando você saiu",
         "silentStart": "Iniciar minimizado",
+        "trayModeLetter": "Mostrar o modo no ícone da bandeja",
+        "trayModeLetterMsg": "Quando conectado, uma letra pequena indica o modo: V para VPN, P para proxy, S para proxy do sistema, R para roteador",
         "ignoreBatteryOptimizations": "Desativar otimização de bateria",
         "ignoreBatteryOptimizationsMsg": "Remover restrições para um desempenho ideal da VPN",
         "memoryLimit": "Limite de memória",
@@ -803,7 +816,8 @@
             "msg": "Adiciona um escudo extra para manter seus dados privados, mesmo que seu perfil principal não seja confiável"
           },
           "mainProfile": {
-            "title": "Perfil principal"
+            "title": "Perfil principal",
+            "ownChain": "Este perfil tem sua própria configuração"
           },
           "unblocker": {
             "title": "Desbloqueador",
@@ -1265,6 +1279,7 @@
       "keepingAnswering": "Só os que funcionam ficam em execução",
       "answering": "Funcionando",
       "everyOne": "Todos",
+      "keepingFirst": "Os primeiros $n que funcionam rodam, os demais pausam",
       "quick": "Teste rápido",
       "quickHint": "Para assim que os mais rápidos são encontrados",
       "quickHelp": "O que ele faz?",
@@ -1557,6 +1572,10 @@
       "missingPrivilegeMsg": "O modo VPN não pode iniciar. Reinicie o aplicativo como administrador ou altere o modo de serviço.",
       "tunAddressInUse": "Outra VPN está ativa",
       "tunAddressInUseMsg": "O modo VPN não pode iniciar. Desative a outra VPN ou altere o modo de serviço.",
+      "portUnavailable": "A porta ${port} não está disponível",
+      "portUnavailableMsg": "O sistema ou outro aplicativo está usando essa porta. Escolha outra porta nas configurações.",
+      "portUnavailableOffer": "O sistema ou outro aplicativo está usando essa porta. O Hiddify pode usar a porta ${newPort} no lugar dela. Os aplicativos e dispositivos configurados com a porta ${port} precisam da nova.",
+      "usePort": "Usar a porta ${port}",
       "invalidConfigOptions": "Opções de configuração inválidas",
       "invalidConfig": "Configuração inválida",
       "missingConfig": "A configuração deste perfil está ausente. Atualize o perfil ou adicione-o novamente."

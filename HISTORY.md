@@ -1,10 +1,22 @@
 # Changelog
 
 
-## 6.2.2.b2 (2026-12-27)
+## 6.2.2.b6 (2026-12-30)
 
 #### New
 
+* Mark the servers whose speed was checked automatically.
+* Remember working proxies across profiles, and test the speed of the untested ones.
+* Mark the servers an automatic mode uses now.
+* Offer to delete a subscription that no longer exists.
+* Choose the profile a profile's own chain goes through.
+* Sign in to a VPN server on its web page.
+* Suggest the time zone of the exit.
+* Read links with the Decoy222 dial mode, name the configs left out.
+* Encrypt a shared config for one device's public key.
+* Ask for the one-time code of an OpenConnect server.
+* Offer "Start at login" in router mode, and fix it for the AppImage.
+* Choose extra security or the unblocker for each profile.
 * Say when the kill switch stops local network sharing on Linux.
 * Check Amazon Web Services.
 * Test a route by site, IP, app, port and network, also before connecting.
@@ -27,6 +39,51 @@
 
 #### Fix
 
+* See the end of a VPN's web sign-in when Chrome does not tell it.
+* Save a stop at once also while the app itself disconnects.
+* No crash on quit on Linux, and a hidden start stays hidden.
+* Make the Russian speed check and port texts clearer.
+* What the release review of v6.2.1..main found.
+* Finish and save a stop before the phone can end the app.
+* Tell the state of the core that runs the tunnel.
+* The window goes at once when the app is closed.
+* Share the right proxy of a chain's profile after its update.
+* Add a profile for each of several links, whichever way they come.
+* Keep dialogs and pages open when the phone is rotated.
+* Read pasted subscription links however they are spaced.
+* Read a locked shared profile again after its disguise.
+* Drag only the card when reordering profiles.
+* Share and edit the right proxy after a profile update.
+* Stop the battery drain of a nearly full VPN and idle WARP.
+* Test servers every interval, not every other one.
+* The Unblocker no longer shows as failed after one lost ping.
+* Put the logo and the app's name on one line.
+* Connect again after an internet outage, and do not freeze during it.
+* Open a VPN's sign-in page in Chrome and Chromium on Linux.
+* Uploads no longer fill the memory of an iOS VPN.
+* Show the picked buttons on the 4x2 home widget.
+* Open sites through Soar and other DNS tunnels.
+* Accept subscription-userinfo without total or expire.
+* Install the Debian package from the app on Linux.
+* Offer another port when the local proxy's cannot be opened.
+* Do not mix up upload and download in Persian.
+* Always ask about an import link on the desktop.
+* Leave a server that loses a part of its connections.
+* Do not start another program's AppImage at login.
+* Connect again only after the new mode is saved.
+* Ask for the code of a VPN that the proxy goes through, and take empty fields.
+* Keep filtered proxies out of auto, resume an update after permission.
+* Keep a request's trace out of the connections dialled for it.
+* A number in the JSON editor stays one.
+* A disconnect lets the traffic out also after a stop of the app's own.
+* A disconnect ends a connect that waits for its turn.
+* Always-on stops when asked and connects on any network, and no freezes on status.
+* The kill switch stays closed while the app reconnects, and the VPN returns after a reboot.
+* Secrets and sites stay out of logs and Sentry, and links of other clients import again.
+* Nothing the user chose is lost by an update, a link added again or the editor.
+* One change at a time, the newest wins, and options travel with their config.
+* One silent IP service no longer ends the IP lookup.
+* Ask for VPN credentials when a config is added from a link.
 * Keep a trusted certificate that was renewed, or whose server list changed.
 * A disconnect during a reconnect ends it, with no error.
 * A start that ends late does not touch the connection made after it.
@@ -119,6 +176,28 @@
 
 #### Other
 
+* Start the second choice once the first waits for the connection.
+* Bump hiddify-core.
+* Bump hiddify-core.
+* Wait for the installer instead of a number of pumps.
+* Update hiddify-core.
+* Bump hiddify-core.
+* Use an example address.
+* Bump hiddify-core.
+* Merge GitHub's main into hiddify-core.
+* Update hiddify-core.
+* Bump hiddify-core.
+* Remove the device key, one key encrypts configs.
+* Bump FilterNet to v2.6.0.
+* Update hiddify-core.
+* Update hiddify-core.
+* Update hiddify-core.
+* Bump hiddify-core.
+* Bump hiddify-core.
+* Bump hiddify-core.
+* Update hiddify-core.
+* Bump hiddify-core.
+* A short outage of Sentry does not fail a release build.
 * Bump hiddify-core.
 * Update hiddify-core.
 * Bump hiddify-core.

@@ -36,6 +36,16 @@ hiddify-sing-box.
 
   `OutboundInfoFlag.flagCountries` chooses the countries and `proxyCountryFlag` draws them, on the
   proxies page, the home card and the proxy dialog.
+- The filled row is the user's pick. When that is an automatic mode, a small blinking green dot on the flag marks the proxies the
+  traffic goes through now (`proxiesInUse`, `ProxyTile.inUse`): the core names them for each group in
+  `OutboundGroup.in_use`, one for `lowest`, up to three for `balance` as it spreads, and none for a strategy
+  that chooses among all of them for each connection. `selected` is not enough: of a mode that spreads,
+  it is only the fastest one. A tap on a marked row picks that proxy, which then stays.
+- A speedometer (`TransferCheckBadge`) marks the proxies the core's automatic transfer check went through,
+  green when they passed and red when not; its tooltip and the proxy dialog say how long the transfer took and
+  when (`OutboundInfo.transfer_check`). Only the fastest few proxies and the one in use are checked, after each
+  round of URL tests, so the others have no mark. When none passed, the core takes the test site for down and
+  marks none.
 
 ## Actions
 
@@ -64,7 +74,9 @@ hiddify-sing-box.
   proxy's two tests in turn: each row's `OutboundInfo` says `upload_queued` / `download_queued` while its test waits (an hourglass,
   `SpeedTestQueuedIcon` in `upload_speed.dart`) and `upload_testing` / `download_testing` once it is
   connected to or measured (a spinner). A queued test counts as busy: a tap does not ask for it
-  again, and the keep-tags dialog waits for it to end.
+  again, and the keep-tags dialog waits for it to end. Once some proxies have a result in the
+  direction chosen, `SpeedTestDialog` offers to test only the others (`SpeedTestTarget.untested`,
+  `withoutSpeed`): with a limit of 20, the next 20 fastest. Clearing the results starts over.
 - **Keep top:** `KeepTopNotifier.choose` shows `KeepTopDialog` (see Filter) and saves the choice in the
   profile's `UserOverride`; `ProfileParser.profileOverride` sends it as `keep-top`,
   `keep-top-quick` (on unless turned off), `keep-top-first-found` (off unless turned on: the pick
@@ -103,15 +115,30 @@ touched changed (a count from the subscription's header is not made the user's o
 `KeepTopNotifier.choose` saves it in one change and a connected profile reconnects (a hot reload);
 `KeepTopNotifier.edit` only returns it, for the profile page, which saves it with its Save button.
 
+**The filter of a chain hop.** While extra security or the unblocker takes its proxies from another profile, which
+of them run is a filter of its own, `UserOverride.hopFilter`, kept on that other profile: the same fields, for the hop
+alone. The profile's own filter does not count in the hop, and the main profile's does not either; until the user
+chose, it is as a filter never touched (the subscription's `keep-top`, else 5). It is set in the same `KeepTopDialog`,
+which then says whose it is (`hopNote`): from the proxies page while the hop's group is shown (`shownFilterProvider`
+tells which filter the button and the card are for), and from the chain settings, connected or not (`HopFilterTile`). In
+code the profile is then `ProfileEntity.asHop`, with a `hop` beside it, and must not be saved as it is:
+`KeepTopNotifier` writes the answer into `hopFilter`. `ChainHopFilters` gives it to the core as `profile.filter` of the hop
+(hiddify-core `config.ChainProfileFilter`), with the profile's config. A hop's proxies run under other tags than in
+their profile: `ProxiesOverviewNotifier.running(hop)` has them by the profile's.
+
 - How many: `keepTop`, or `keepTags` picked by hand (`KeepTagsDialog`). With picks by hand the ping,
   protocol, transport and region sections are hidden: the core does not look at them then. The picker
-  wakes every proxy of the active profile while it is open (`wakeAll`) and always puts back what was
-  saved (`restore`); saves run one after the other. Its title, search and buttons stay in place, and
+  runs every proxy of the active profile while it is open (`wakeAll`) and what is saved again after it
+  (`restore`): only the connection has that, never the profile, which the system may end the app before; saves run one after the other. Its title, search and buttons stay in place, and
   its filters and notes scroll with the list, so a phone has room for the rows. On a narrow screen the
   "not connected" note is one short line, and the tray of chosen proxies shows only while the filters
   hide some of them. For a profile that is not the active one the note says so, and its button makes it
   the active one and connects (`ConnectionNotifier.connectWith`): the core runs only the active
   profile's proxies, so no connection of another one brings these a ping.
+- "Working" (`keepTop` -2) goes with a number or alone. With a number (`keepTopMax`, sent as `keep-top-max`)
+  the core keeps the first so many that answer and stops the test there; in a profile with no more proxies
+  than that, every one that answers. A number alone is the fastest so many. A line under the title says what
+  the choice does. The hourly test still gives a place to a faster one.
 - Highest ping: `keepTopMaxPing`, sent as `keep-top-max-ping` (ms); the core sets sing-box
   `keep_top.max_delay`. A slower proxy rests like one that does not answer, and another takes its
   place. The limits offered are five steps around the ping of the proxy in use (`pingLimits`), fixed
@@ -119,6 +146,12 @@ touched changed (a count from the subscription's header is not made the user's o
 - Protocol and region: only the ticked ones (`keepTopProtocols`, `keepTopCountries`) or all but them
   (`dropProtocols`, `dropCountries`). `keepProtocols` and `keepCountries` of older versions are still
   read, and move to the keep top ones when the user changes them.
+- A proxy the filters leave out but a kept one connects through (its detour) still runs, only for that: the
+  core puts it in no group (`config.HelperProxies`), so neither the list nor the automatic modes have it.
+- A row that is only a message of the panel (traffic or days left, on port 1 or 0.0.0.0) is in the list, but in no
+  automatic group. With one real server beside it there is no automatic group either, as in a profile of one server.
+- Region and highest ping rest only the proxies the core can start when needed. Psiphon, Tor and the DNS
+  tunnels run all the time and stay in the automatic modes whatever their region.
 - Exit in the server's country: `keepTopSameCountry`, sent as `keep-top-same-country`; the core sets sing-box
   `keep_top.same_country`. A proxy whose server and exit are in different countries rests, so the automatic
   modes do not choose it. Both countries are looked up after a proxy's test, so the first pick takes longer, and

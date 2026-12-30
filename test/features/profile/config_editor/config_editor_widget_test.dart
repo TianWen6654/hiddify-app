@@ -342,6 +342,77 @@ void main() {
     expect(((draft?['tls'] as Map)['utls'] as Map)['fingerprint'], 'chrome');
   });
 
+  // 'uTLS is required by reality client'
+  test('REALITY keeps uTLS, with the fingerprint of Chrome when none is picked', () {
+    Map<String, dynamic> tls(Map<String, dynamic> utls, {required bool reality}) =>
+        withUsedUtls({
+              'type': 'vless',
+              'tls': {
+                'enabled': true,
+                'utls': utls,
+                if (reality) 'reality': {'enabled': true},
+              },
+            })['tls']
+            as Map<String, dynamic>;
+    expect(tls({'enabled': true}, reality: true)['utls'], {'enabled': true, 'fingerprint': 'chrome'});
+    expect(tls({'enabled': true, 'fingerprint': 'firefox'}, reality: true)['utls'], {
+      'enabled': true,
+      'fingerprint': 'firefox',
+    });
+    expect(tls({'enabled': true}, reality: false).containsKey('utls'), isFalse);
+  });
+
+  // the core refuses uTLS for QUIC and naive, and a proxy of the wizard never connected
+  for (final (type, takes) in [('hysteria2', false), ('tuic', false), ('naive', false), ('trojan', true)]) {
+    testWidgets('the wizard offers a fingerprint for $type: $takes, and adds none by itself', (tester) async {
+      Map<String, dynamic>? draft;
+      await pump(
+        tester,
+        Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () async => draft = await ProxyWizardPage.open(
+                context,
+                kind: ConfigItemKind.outbound,
+                type: type,
+                tags: const [],
+                data: data,
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).at(1), 'example.com');
+      await tester.enterText(find.byType(TextField).at(2), '443');
+      var offered = false;
+      for (var i = 0; i < 6 && find.text('Create draft').evaluate().isEmpty; i++) {
+        await tester.tap(find.text('Next'));
+        await tester.pumpAndSettle();
+        for (final field in find.byType(TextField).evaluate().toList()) {
+          final widget = field.widget as TextField;
+          if (find.text('Create draft').evaluate().isEmpty && (widget.controller?.text.isEmpty ?? false) && i == 0) {
+            await tester.enterText(find.byWidget(widget), 'secret');
+          }
+        }
+        await tester.pumpAndSettle();
+        final tls = find.text('TLS');
+        if (type == 'trojan' && tls.evaluate().isNotEmpty) {
+          await tester.tap(tls.first);
+          await tester.pumpAndSettle();
+        }
+        offered |= find.byKey(const ValueKey('tls.utls.fingerprint')).evaluate().isNotEmpty;
+      }
+      await tester.tap(find.text('Create draft'));
+      await tester.pumpAndSettle();
+      expect(offered, takes);
+      expect((draft?['tls'] as Map)['enabled'], true);
+      expect((draft?['tls'] as Map).containsKey('utls'), false);
+    });
+  }
+
   // their TLS has no `enabled` and no `utls`, and the core refuses a config with an unknown field (#3102)
   for (final (type, steps) in [('openconnect', 3), ('openvpn-client', 2), ('masque', 3)]) {
     testWidgets('the wizard has no security step for $type, which is always in TLS', (tester) async {
@@ -501,5 +572,28 @@ void main() {
     await tester.tap(find.byIcon(Icons.close_rounded).first);
     await tester.pumpAndSettle();
     expect(find.text('Add proxy'), findsOneWidget);
+  });
+
+  // a Save that failed closed the search to show the error, and the list stayed filtered
+  testWidgets('a search the page closes filters the list no more', (tester) async {
+    final searching = ValueNotifier(false);
+    addTearDown(searching.dispose);
+    final many = {
+      'outbounds': [
+        for (var i = 0; i < 6; i++) {'type': 'socks', 'tag': 'p$i', 'server': '5.6.7.$i', 'server_port': 1080},
+      ],
+    };
+    await pump(
+      tester,
+      Scaffold(body: ConfigEditor(json: jsonEncode(many), onChanged: (_) {}, searching: searching)),
+    );
+    await tester.tap(find.byIcon(Icons.search_rounded));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'p3');
+    await tester.pumpAndSettle();
+    expect(find.text('p1'), findsNothing);
+    searching.value = false;
+    await tester.pumpAndSettle();
+    expect(find.text('p1'), findsOneWidget);
   });
 }

@@ -73,7 +73,9 @@ class ProfileParser with InfraLogger {
     'tls-tricks',
     'chain-status',
     'extra-security',
+    'unblocker',
     'keep-top',
+    'keep-top-max',
     'keep-top-quick',
     'keep-top-first-found',
     'keep-top-countries',
@@ -99,6 +101,36 @@ class ProfileParser with InfraLogger {
     'drop-insecure',
     'drop-duplicates',
   ];
+
+  /// The core's keys of what a chain hop runs of its profile (hiddify-core config.ChainProfileFilter).
+  static const hopFilterKeys = [
+    'keep-top',
+    'keep-top-max',
+    'keep-top-quick',
+    'keep-top-first-found',
+    'keep-top-countries',
+    'keep-top-same-country',
+    'keep-top-protocols',
+    'keep-top-transports',
+    'keep-top-security',
+    'keep-top-max-ping',
+    'keep-top-pinned',
+    'keep-tags',
+    ...filterKeys,
+  ];
+
+  /// [hopFilter] as the core takes it, read as a main profile's is: the subscription's `keep-top` counts
+  /// until the user chose.
+  static Map<String, dynamic> hopFilter({
+    required Map<String, dynamic>? populatedHeaders,
+    required UserOverride? hopFilter,
+  }) {
+    final all = jsonDecode(profileOverride(populatedHeaders: populatedHeaders, userOverride: hopFilter)) as Map;
+    return {
+      for (final key in hopFilterKeys)
+        if (all.containsKey(key)) key: all[key],
+    };
+  }
 
   /// The core's keys for the profile's filter in [userOverride] (hiddify-core config.FilteredProxies):
   /// only the rules that are set, the name patterns without blank ones.
@@ -342,7 +374,7 @@ class ProfileParser with InfraLogger {
         }
 
         try {
-          final link = line.trimRight();
+          final link = line.trim();
           final response = await _coreFetch(link, identity, cancel: cancelToken.whenCancel.then((_) {}));
           if (cancelToken.isCancelled) return;
           if (DownloadProblem.ofCore(response) case final problem?) throw StateError(problem.name);
@@ -351,7 +383,7 @@ class ProfileParser with InfraLogger {
           if (cancelToken.isCancelled) return;
           // the full url carries the user's token, so only the host is logged
           loggy.warning(
-            'dropped an inner subscription link that failed to download: ${Uri.tryParse(line.trimRight())?.host}',
+            'dropped an inner subscription link that failed to download: ${Uri.tryParse(line.trim())?.host}',
           );
           results[currentIndex] = '';
         }
@@ -369,8 +401,9 @@ class ProfileParser with InfraLogger {
   /// An http(s) line is a subscription link only when its URL has a path. HTTP proxy links have none: the core reads
   /// their options from the query.
   static bool _isSubscriptionLink(String line) {
-    if (!line.startsWith('http://') && !line.startsWith('https://')) return false;
-    final path = Uri.tryParse(line.trimRight())?.path ?? '';
+    final link = line.trim();
+    if (!link.startsWith('http://') && !link.startsWith('https://')) return false;
+    final path = Uri.tryParse(link)?.path ?? '';
     return path.isNotEmpty && path != '/';
   }
 
@@ -448,7 +481,9 @@ class ProfileParser with InfraLogger {
       final value = num.tryParse(parts[1].trim());
       map[key] = (value == null || !value.isFinite || value < 0) ? null : value.toInt();
     }
-    if (map case {"upload": final upload?, "download": final download?, "total": final total, "expire": var expire}) {
+    if (map case {"upload": final upload?, "download": final download?}) {
+      final total = map["total"];
+      var expire = map["expire"];
       final total1 = (total == null || total == 0) ? infiniteTrafficThreshold + 1 : total;
       // An expiry past the threshold is no expiry; it may also be beyond what DateTime holds.
       // One below [minimumExpireTimestamp] is no instant either (e.g. a duration such as `expire=7`):
@@ -773,6 +808,15 @@ class ProfileParser with InfraLogger {
     };
   }
 
+  /// The extra security mode a profile asks for: the one it was added with
+  /// ([UserOverride.extraSecurity]), else the subscription's `extra-security` header; null for none.
+  static ChainMode? askedExtraSecurity({
+    required Map<String, dynamic>? populatedHeaders,
+    required UserOverride? userOverride,
+  }) =>
+      extraSecurityMode(userOverride?.extraSecurity) ??
+      extraSecurityMode(populatedHeaders?['extra-security']?.toString());
+
   static String profileOverride({
     required Map<String, dynamic>? populatedHeaders,
     required UserOverride? userOverride,
@@ -782,10 +826,12 @@ class ProfileParser with InfraLogger {
     // Consume the raw subscription inputs; the output config uses structured
     // keys, so these string values must not leak through unchanged.
     final fragmentInput = headers.remove('fragment')?.toString();
-    final extraSecurityInput = headers.remove('extra-security')?.toString();
+    headers.remove('extra-security');
+    headers.remove('unblocker');
     final keepTopInput = headers.remove('keep-top')?.toString();
     final blockQuicInput = headers.remove('block-quic')?.toString();
     // the user's choices only, never a subscription's
+    headers.remove('keep-top-max');
     headers.remove('keep-top-quick');
     headers.remove('keep-top-first-found');
     headers.remove('keep-top-countries');
@@ -797,10 +843,19 @@ class ProfileParser with InfraLogger {
     headers.remove('keep-top-pinned');
     filterKeys.forEach(headers.remove);
 
-    // extra-security: exactly one documented mode. The app's own setting takes
+    // chain-status: what the user chose for the profile wins, with the hop from the settings, or from
+    // the profile they picked for it.
+    // Otherwise extra-security: exactly one documented mode. The app's own setting takes
     // precedence over the subscription; an unrecognised value is ignored.
-    final mode = extraSecurityMode(userOverride?.extraSecurity) ?? extraSecurityMode(extraSecurityInput);
-    if (mode != null) {
+    if (userOverride?.chain case final chain?) {
+      headers['chain-status'] = chain.key;
+      if (userOverride?.chainProfileId case final id? when !chain.isOff()) {
+        headers[chain.isUnblocker() ? 'unblocker' : 'extra-security'] = {
+          'mode': ChainMode.profile.key,
+          'profile': {'id': id},
+        };
+      }
+    } else if (askedExtraSecurity(populatedHeaders: populatedHeaders, userOverride: userOverride) case final mode?) {
       headers['chain-status'] = ChainStatus.extraSecurity.key;
       headers['extra-security'] = {'mode': mode.key};
     }
@@ -829,6 +884,10 @@ class ProfileParser with InfraLogger {
 
     // keep-top: the user's choice, else the subscription's, else the fastest few; -1 runs every proxy
     headers['keep-top'] = userOverride?.keepTop ?? keepTopHeader(keepTopInput) ?? keepTopDefault;
+    // keep-top-max: of the working ones (keep-top -2), no more than this many run
+    if (userOverride?.keepTopMax case final most? when most > 0) {
+      headers['keep-top-max'] = most;
+    }
     // keep-top-quick: picks the fastest without testing every proxy, unless the user turned it off
     if (userOverride?.keepTopQuick ?? true) {
       headers['keep-top-quick'] = true;

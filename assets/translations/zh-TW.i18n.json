@@ -181,6 +181,7 @@
         "untested": "待測試…",
         "modeTop": "最快的 $keep 個",
         "modeWorking": "僅可用的",
+        "modeWorkingMax": "可用的 · 最多 $n 個",
         "modeChosen": "您的選擇",
         "onlyAnswer": "最快的 $keep 個 · 僅 $n 個有回應",
         "working": "可用",
@@ -191,6 +192,11 @@
         "failed": "無法開始測速",
         "hint": "點按：上傳速度 · 長按：下載速度",
         "hintBoth": "點按：兩個速度 · 長按：下載速度"
+      },
+      "speedCheck": {
+        "title": "自動速度檢查",
+        "passed": "通過，用時 ${seconds} 秒",
+        "failed": "未通過"
       },
       "speedTest": {
         "title": "測速",
@@ -216,6 +222,7 @@
         "which": "哪些代理",
         "shown": "顯示的 ($n)",
         "chosen": "已選 ($n)",
+        "untested": "未測試 ($n)",
         "parallel": "同時測試數量",
         "parallelNote": "同時測試多個代理更快，但它們會共用您的網路，因此每個顯示的速度都會偏低。逐個測試最準確。"
       },
@@ -310,6 +317,7 @@
         "clipboardTip": "連結、設定或 QR Code 圖片 · $shortcut",
         "fileTip": "設定檔或 QR Code 圖片",
         "screenTip": "在螢幕上選取 QR Code",
+        "clipboardNoText": "請先複製連結或設定",
         "clipboardEmpty": "請先複製連結、設定或 QR Code 圖片",
         "fileEmpty": "此檔案中沒有設定檔或 QR Code"
       },
@@ -397,7 +405,9 @@
         "adminPreferenceAskEachTime": "每次詢問",
         "adminPreferencePreferAdmin": "一律使用管理員權限",
         "adminPreferencePreferNoAdmin": "一律不使用管理員權限繼續",
-        "adminPreferenceReset": "每次詢問是否使用管理員權限"
+        "adminPreferenceReset": "每次詢問是否使用管理員權限",
+        "chainAppSetting": "應用程式設定（$value）",
+        "chainProfileDefault": "設定檔預設（$value）"
       },
       "filter": {
         "keepNames": "僅保留相符的名稱",
@@ -490,7 +500,10 @@
         "alwaysOnVpn": "永遠開啟 VPN",
         "actionAtClosing": "關閉視窗時",
         "autoStart": "開機自啟",
+        "autoStartMsg": "如果結束時處於連線狀態，會自動重新連線",
         "silentStart": "靜默啟動",
+        "trayModeLetter": "在系統匣圖示上顯示模式",
+        "trayModeLetterMsg": "連線後，以一個小字母表示模式：V 為 VPN，P 為代理，S 為系統代理，R 為路由器",
         "ignoreBatteryOptimizations": "關閉電池最佳化",
         "ignoreBatteryOptimizationsMsg": "移除限制以獲得最佳 VPN 效能",
         "memoryLimit": "記憶體限制",
@@ -828,7 +841,8 @@
             "msg": "增加一個額外的防護層以保護您的數據隱私，即使您的主設定檔不可信"
           },
           "mainProfile": {
-            "title": "主設定檔"
+            "title": "主設定檔",
+            "ownChain": "此設定檔有自己的設定"
           },
           "unblocker": {
             "title": "解鎖器",
@@ -1291,6 +1305,7 @@
       "keepingAnswering": "只執行有回應的",
       "answering": "有回應",
       "everyOne": "全部",
+      "keepingFirst": "最先可用的 $n 個執行,其餘暫停",
       "quick": "快速測試",
       "quickHint": "找到最快的之後就停止",
       "quickHelp": "這是做什麼的？",
@@ -1583,6 +1598,10 @@
       "missingPrivilegeMsg": "VPN 模式無法啟動。請以管理員身份重新啟動應用，或更改服務模式。",
       "tunAddressInUse": "另一個 VPN 正在執行",
       "tunAddressInUseMsg": "VPN 模式無法啟動。請關閉另一個 VPN，或更改服務模式。",
+      "portUnavailable": "連接埠 ${port} 無法使用",
+      "portUnavailableMsg": "系統或其他應用程式正在使用該連接埠。請在設定中選擇其他連接埠。",
+      "portUnavailableOffer": "系統或其他應用程式正在使用該連接埠。Hiddify 可以改用連接埠 ${newPort}。使用連接埠 ${port} 設定過的應用程式和裝置需要改為新的連接埠。",
+      "usePort": "使用連接埠 ${port}",
       "invalidConfigOptions": "設定選項無效",
       "invalidConfig": "設定無效",
       "missingConfig": "此設定檔的設定遺失。請更新設定檔，或重新新增。"

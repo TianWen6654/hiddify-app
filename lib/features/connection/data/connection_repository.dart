@@ -8,6 +8,7 @@ import 'package:hiddify/core/notification/in_app_notification_controller.dart';
 import 'package:hiddify/core/router/dialog/dialog_notifier.dart';
 import 'package:hiddify/core/router/dialog/widgets/admin_bg_service_dialogs.dart';
 import 'package:hiddify/core/utils/exception_handler.dart';
+import 'package:hiddify/features/chain/notifier/chain_hop_filters.dart';
 import 'package:hiddify/features/connection/model/connection_failure.dart';
 import 'package:hiddify/features/connection/model/connection_status.dart';
 import 'package:hiddify/features/profile/data/profile_data_providers.dart';
@@ -126,23 +127,39 @@ class ConnectionRepositoryImpl with ExceptionHandler, InfraLogger implements Con
     }),
   );
 
+  /// [step], unless the connection was stopped since [stops]: what the user asked for is done then.
+  TaskEither<ConnectionFailure, Unit> _unlessStopped(int stops, TaskEither<ConnectionFailure, Unit> Function() step) {
+    if (singbox.stopRequests == stops) return step();
+    loggy.info("stopped while it connected, not going on");
+    return TaskEither.of(unit);
+  }
+
   TaskEither<ConnectionFailure, Unit> _connectOnce(ProfileEntity activeProfile, bool disableMemoryLimit) =>
+      TaskEither(() => _connectWith(activeProfile, disableMemoryLimit, singbox.stopRequests).run());
+
+  TaskEither<ConnectionFailure, Unit> _connectWith(ProfileEntity activeProfile, bool disableMemoryLimit, int stops) =>
       TaskEither<ConnectionFailure, Unit>.tryCatch(() async {
         // Android: the app's own port must be free, or the core fails the whole start
         await ensureAppProxyPortFree(ref);
         return unit;
       }, ConnectionFailure.unexpected).flatMap((_) => applyConfigOption(activeProfile)).flatMap(
-        (_) =>
+        (_) => _unlessStopped(
+          stops,
+          () =>
             TaskEither.tryCatch(() async {
               await _prepareAdminBgService(activeProfile);
               return unit;
             }, (err, st) => err is ConnectionFailure ? err : ConnectionFailure.unexpected(err, st)).flatMap(
-              (_) => singbox.start(
-                profilePathResolver.file(activeProfile.id).path,
-                activeProfile.name,
-                disableMemoryLimit,
+              (_) => _unlessStopped(
+                stops,
+                () => singbox.start(
+                  profilePathResolver.file(activeProfile.id).path,
+                  activeProfile.name,
+                  disableMemoryLimit,
+                ),
               ),
             ),
+        ),
       );
 
   /// Modes A/B/C: ask fg core (Win/Linux) or native tunnel-service status (macOS), show consent.
@@ -365,10 +382,10 @@ class ConnectionRepositoryImpl with ExceptionHandler, InfraLogger implements Con
   static String _serviceMode(SingboxConfigOption options) =>
       options.routerMode ? 'router' : (options.enableTun ? 'vpn' : (options.setSystemProxy ? 'system-proxy' : 'proxy'));
 
-  /// Windows and Linux: the core runs in this process for proxy modes and in admin_bgservice for
-  /// VPN, so a new service mode moves it. A hot reload would only change the core already running
-  /// (proxy → VPN removed the system proxy and started no TUN), so the connection is stopped and
-  /// made again, which also asks for admin consent.
+  /// The core of a VPN is another one than a proxy mode's (Windows and Linux: admin_bgservice), and
+  /// router mode readies the system as it starts, so a new service mode moves it. A hot reload would
+  /// only change the core already running (proxy → VPN removed the system proxy and started no TUN),
+  /// so the connection is stopped and made again, which also asks for admin consent.
   ///
   /// [restart] restarts the core instead of the hot reload (see `ConnectionNotifier.reconnect`).
   @override
@@ -376,14 +393,18 @@ class ConnectionRepositoryImpl with ExceptionHandler, InfraLogger implements Con
     ProfileEntity activeProfile,
     bool disableMemoryLimit, {
     bool restart = false,
+  }) => TaskEither(() => _reconnectWith(activeProfile, disableMemoryLimit, singbox.stopRequests, restart: restart).run());
+
+  TaskEither<ConnectionFailure, Unit> _reconnectWith(
+    ProfileEntity activeProfile,
+    bool disableMemoryLimit,
+    int stops, {
+    required bool restart,
   }) {
     final before = _configOptionsSnapshot;
-    return applyConfigOption(activeProfile).flatMap((_) {
+    return applyConfigOption(activeProfile).flatMap((_) => _unlessStopped(stops, () {
       final after = _configOptionsSnapshot;
-      if (singbox.core is CoreInterfaceDesktopTun &&
-          before != null &&
-          after != null &&
-          _serviceMode(before) != _serviceMode(after)) {
+      if (before != null && after != null && _needsNewStart(before, after)) {
         loggy.info("service mode changed from ${_serviceMode(before)} to ${_serviceMode(after)}, reconnecting");
         // a mode without the kill switch was the user's choice, which ends it
         return disconnect(byUser: !(after.enableTun && after.killSwitch)).flatMap((_) => connect(activeProfile, disableMemoryLimit));
@@ -404,9 +425,14 @@ class ConnectionRepositoryImpl with ExceptionHandler, InfraLogger implements Con
       return (restart
               ? singbox.restart(path, activeProfile.name, disableMemoryLimit)
               : singbox.reload(path, activeProfile.name, disableMemoryLimit))
-          .mapLeft(UnexpectedConnectionFailure.new);
-    });
+          // the core's own text, which may say that the system refused the port or the TUN
+          .mapLeft(ConnectionFailure.fromError);
+    }));
   }
+
+  /// Android asks for mobile data beside Wi-Fi (combining connections) as its service starts.
+  static bool _needsNewStart(SingboxConfigOption before, SingboxConfigOption after) =>
+      _serviceMode(before) != _serviceMode(after) || before.combineNetworks != after.combineNetworks;
 
   @visibleForTesting
   TaskEither<ConnectionFailure, Unit> applyConfigOption(ProfileEntity prof) =>
@@ -421,9 +447,10 @@ class ConnectionRepositoryImpl with ExceptionHandler, InfraLogger implements Con
                 throw hop.isWarp() ? const MissingWarpLicense() : const MissingPsiphonLicense();
               }
 
-              _configOptionsSnapshot = overridedOptions;
               final optionsResult = await singbox.changeOptions(await withChainProfileContent(overridedOptions)).run();
               optionsResult.match((error) => throw ConnectionFailure.unexpected(error), (_) {});
+              // only now: the core does not have options it did not take
+              _configOptionsSnapshot = overridedOptions;
               return unit;
             }, (err, st) => err is ConnectionFailure ? err : ConnectionFailure.unexpected(err, st)),
           );
@@ -432,13 +459,18 @@ class ConnectionRepositoryImpl with ExceptionHandler, InfraLogger implements Con
   /// see [withChainProfileContentFrom].
   @visibleForTesting
   Future<SingboxConfigOption> withChainProfileContent(SingboxConfigOption options) =>
-      withChainProfileContentFrom(options, profilePathResolver);
+      withChainProfileContentFrom(options, profilePathResolver, ref.read(chainHopFiltersProvider).of);
 }
 
 /// [options] with the config of the profile a "profile" chain hop takes its proxies from, read from
 /// the app's configs folder: the engine that runs the hop may not reach that folder (the desktop
-/// service, the macOS extension). A missing file is left to the core, which refuses the start.
-Future<SingboxConfigOption> withChainProfileContentFrom(SingboxConfigOption options, ProfilePathResolver resolver) async {
+/// service, the macOS extension). A missing file is left to the core, which refuses the start. With it goes
+/// which of the profile's proxies the hop runs, by [filterOf] the profile's id.
+Future<SingboxConfigOption> withChainProfileContentFrom(
+  SingboxConfigOption options,
+  ProfilePathResolver resolver,
+  Future<Map<String, dynamic>?> Function(String id) filterOf,
+) async {
   if (options.chainModeInUse != ChainMode.profile) return options;
   Future<String?> read(String? id) async {
     if (id == null || id.isEmpty) return null;
@@ -446,11 +478,17 @@ Future<SingboxConfigOption> withChainProfileContentFrom(SingboxConfigOption opti
     return await file.exists() ? file.readAsString() : null;
   }
 
+  Future<Map<String, dynamic>?> filter(String? id) async => id == null || id.isEmpty ? null : filterOf(id);
+
   return switch (options.chainStatus) {
     ChainStatus.extraSecurity => options.copyWith.extraSecurity.profile(
       content: await read(options.extraSecurity.profile.id),
+      filter: await filter(options.extraSecurity.profile.id),
     ),
-    ChainStatus.unblocker => options.copyWith.unblocker.profile(content: await read(options.unblocker.profile.id)),
+    ChainStatus.unblocker => options.copyWith.unblocker.profile(
+      content: await read(options.unblocker.profile.id),
+      filter: await filter(options.unblocker.profile.id),
+    ),
     ChainStatus.off => options,
   };
 }

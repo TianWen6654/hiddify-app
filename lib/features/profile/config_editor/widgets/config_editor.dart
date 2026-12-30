@@ -11,6 +11,7 @@ import 'package:hiddify/features/profile/add/phone_import/phone_import_notifier.
 import 'package:hiddify/features/profile/config_editor/config_editor_data.dart';
 import 'package:hiddify/features/profile/config_editor/model/config_document.dart';
 import 'package:hiddify/features/profile/config_editor/model/config_schema.dart';
+import 'package:hiddify/features/profile/config_editor/model/device_fields.dart';
 import 'package:hiddify/features/profile/config_editor/model/field_docs.dart';
 import 'package:hiddify/features/profile/config_editor/model/profile_filter.dart';
 import 'package:hiddify/features/profile/config_editor/pages/aether_wizard_page.dart';
@@ -67,6 +68,16 @@ class ConfigEditor extends HookConsumerWidget {
     final query = useState('');
     final ownSearching = useState(false);
     final searching = useListenable(this.searching ?? ownSearching);
+    // closed by the page too (ProfileDetailsPage, to show an error): a list still filtered by a search nobody sees
+    // looks as if proxies were missing
+    useEffect(() {
+      void clear() {
+        if (!searching.value) query.value = '';
+      }
+
+      searching.addListener(clear);
+      return () => searching.removeListener(clear);
+    }, [searching]);
     final edits = useState(0);
     final doc = document.value;
     final docs = data.value?.docs ?? FieldDocs.empty;
@@ -257,6 +268,9 @@ class ConfigEditor extends HookConsumerWidget {
       document.value = parsed;
       edits.value++;
       onChanged(parsed.encode());
+      if (deviceFieldsOf(text) case final fields when fields.isNotEmpty) {
+        ref.read(inAppNotificationControllerProvider).showInfoToast(s.deviceFields(fields: fields.join(', ')));
+      }
     }
 
     // read again only when the config or the schema changed, not at each rebuild (a letter typed in
@@ -317,10 +331,7 @@ class ConfigEditor extends HookConsumerWidget {
                   IconButton(
                     tooltip: s.search,
                     icon: Icon(searching.value ? Icons.close_rounded : Icons.search_rounded),
-                    onPressed: () {
-                      searching.value = !searching.value;
-                      if (!searching.value) query.value = '';
-                    },
+                    onPressed: () => searching.value = !searching.value,
                   ),
                 // While searching, the field takes the row: beside these buttons a phone left
                 // it a few pixels and the typed text could not be seen (#2997).
@@ -721,15 +732,22 @@ class _ConfigJsonPage extends HookWidget {
   @override
   Widget build(BuildContext context) {
     final latest = useRef(json);
+    final editor = useMemoized(JsonEditorController.new);
+    // the last edit too, which the editor reports a moment later; a text that is no JSON stays open
+    Future<void> done() async {
+      if (await editor.flush() && context.mounted) Navigator.of(context).pop(latest.value);
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: Text(t.pages.configEditor.jsonTitle),
         actions: [
-          FilledButton(onPressed: () => Navigator.of(context).pop(latest.value), child: Text(t.common.done)),
+          FilledButton(onPressed: done, child: Text(t.common.done)),
           const Gap(12),
         ],
       ),
       body: JsonEditor(
+        controller: editor,
         json: json,
         expandedObjects: const ['outbounds', 'endpoints'],
         enableHorizontalScroll: true,

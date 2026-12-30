@@ -305,7 +305,7 @@ class CoreInterfaceMobile extends CoreInterface with InfraLogger {
     loggy.info('Waiting for starting core finished after ${DateTime.now().difference(waitingSince).inMilliseconds}ms');
 
     if (!await waitUntilPort(portBack, true, null)) {
-      await stopMethodChannel();
+      await stopMethodChannel(byUser: false);
       return const CoreStatus.stopped(
         alert: CoreAlert.startService,
         message: 'the VPN service started, but its core did not answer',
@@ -397,7 +397,7 @@ class CoreInterfaceMobile extends CoreInterface with InfraLogger {
     final began = DateTime.now();
     final slow = Timer(_hangCheckAfter, _checkForHang);
     try {
-      await stopMethodChannel();
+      await stopMethodChannel(byUser: byUser);
       if (!await isPortOpen('127.0.0.1', portBack)) {
         _isBgClientAvailable = false;
         return true;
@@ -426,8 +426,10 @@ class CoreInterfaceMobile extends CoreInterface with InfraLogger {
     }
   }
 
-  Future stopMethodChannel() async {
-    await methodChannel.invokeMethod('stop');
+  /// When the stop is not the user's, Android keeps the kill switch's block, and iOS keeps On-Demand if the
+  /// tunnel is already down.
+  Future stopMethodChannel({required bool byUser}) async {
+    await methodChannel.invokeMethod('stop', {'byUser': byUser});
   }
 
   @override

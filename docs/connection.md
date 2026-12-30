@@ -46,6 +46,10 @@ start the service natively, without Dart ([platforms.md](platforms.md)).
         waited for with `_startAndWait`.
 5. A failure becomes `Disconnected(failure)`, an error dialog and `startedByUser = false`. A success
    is shown by the status stream, not by the return value.
+   - `LocalPortUnavailable`: the system (Windows reserves ports for Hyper-V and WinNAT) or another
+     program has the local proxy port or the sharing port. `LocalPortOffer` finds a free port and asks;
+     when the user agrees it is saved in the settings, and the app connects again. It never moves the
+     port silently: other apps and devices are set up with it.
 
 ## Disconnect
 
@@ -85,6 +89,11 @@ turns it off without the button, since that can end the user's hotspot.
 - **Settings changed while connected:** see [settings.md](settings.md).
 - **Active profile changed:** `ConnectionNotifier` listens to `activeProfileProvider` and calls
   `reconnect`, which hot-reloads when running and disconnects when there is no profile.
+- **One at a time, the newest wins:** a connect or a reconnect runs alone (`SingleCall`). A change that comes
+  meanwhile, also while the app still connects, waits for its end; when several wait, only the newest is made,
+  with the settings as they are then. A disconnect waits for nothing and ends those that wait.
+- **One that is refused** before the core changed anything (terms not agreed, an invalid option) shows its
+  dialog and leaves the status of the connection that still runs.
 - **Desktop service lost:** `CoreInterfaceDesktopTun._watchService` checks the service every 2 s.
   A check without an answer asks the service's port (`ServiceWatch`): one that refuses connections
   twice in a row is a service that ended; one that takes them is a slow service, which is kept for
@@ -105,6 +114,7 @@ turns it off without the button, since that can end the user's hotspot.
   for an outcome the core never sent: read the core log before adding a timeout.
 - The core's alerts reach Android Dart as enum ordinals through AIDL: do not reorder
   `android/app/src/main/kotlin/com/hiddify/hiddify/constant/Alert.kt`.
-- Windows TUN errors are recognised by their text in `ConnectionFailure.fromTunError`
-  (`MissingPrivilege`, `TunAddressInUse`). The status stream (`CoreStatus.getCoreAlert`) and a failed
-  start (`ConnectionFailure.fromError`, `_startFailure`) both go through it: a new text belongs there.
+- The system's refusals of the TUN (Windows) and of the user's ports are recognised by their text in
+  `ConnectionFailure.fromCoreMessage` (`MissingPrivilege`, `TunAddressInUse`, `LocalPortUnavailable`).
+  The status stream (`CoreStatus.getCoreAlert`) and a failed start (`ConnectionFailure.fromError`,
+  `_startFailure`) both go through it: a new text belongs there.

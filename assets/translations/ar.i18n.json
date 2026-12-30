@@ -185,6 +185,7 @@
         "untested": "متبقٍ للاختبار…",
         "modeTop": "أسرع $keep",
         "modeWorking": "العاملة فقط",
+        "modeWorkingMax": "العاملة · حتى $n",
         "modeChosen": "اختياراتك",
         "onlyAnswer": "أسرع $keep · $n فقط تستجيب",
         "working": "يعمل",
@@ -195,6 +196,11 @@
         "failed": "تعذّر بدء اختبار السرعة",
         "hint": "نقرة: سرعة الرفع · ضغط مطوّل: سرعة التنزيل",
         "hintBoth": "نقرة: السرعتان · ضغط مطوّل: سرعة التنزيل"
+      },
+      "speedCheck": {
+        "title": "فحص السرعة التلقائي",
+        "passed": "نجح خلال ${seconds} ث",
+        "failed": "فشل"
       },
       "speedTest": {
         "title": "اختبار السرعة",
@@ -220,6 +226,7 @@
         "which": "أي الوكلاء",
         "shown": "المعروضة ($n)",
         "chosen": "المختارة ($n)",
+        "untested": "غير المختبرة ($n)",
         "parallel": "عدد الوكلاء في آن واحد",
         "parallelNote": "اختبار عدة وكلاء معًا أسرع، لكنها تتقاسم اتصالك بالإنترنت، فتظهر سرعة كل منها أقل. الاختبار واحدًا تلو الآخر هو الأدق."
       },
@@ -305,6 +312,7 @@
         "clipboardTip": "رابط أو إعداد أو صورة رمز QR · $shortcut",
         "fileTip": "ملف تعريف أو صورة رمز QR",
         "screenTip": "اختر رمز QR على الشاشة",
+        "clipboardNoText": "انسخ أولًا رابطًا أو إعدادًا",
         "clipboardEmpty": "انسخ أولًا رابطًا أو إعدادًا أو صورة رمز QR",
         "fileEmpty": "لا يحتوي هذا الملف على ملف تعريف أو رمز QR"
       },
@@ -396,7 +404,9 @@
         "adminPreferenceAskEachTime": "اسأل في كل مرة",
         "adminPreferencePreferAdmin": "استخدم صلاحية المسؤول دائمًا",
         "adminPreferencePreferNoAdmin": "تابع دائمًا دون صلاحية المسؤول",
-        "adminPreferenceReset": "اسأل في كل مرة عن صلاحية المسؤول"
+        "adminPreferenceReset": "اسأل في كل مرة عن صلاحية المسؤول",
+        "chainAppSetting": "إعداد التطبيق ($value)",
+        "chainProfileDefault": "الإعداد الافتراضي للملف الشخصي ($value)"
       },
       "filter": {
         "keepNames": "الأسماء المطابقة فقط",
@@ -482,7 +492,10 @@
         "alwaysOnVpn": "VPN قيد التشغيل دائمًا",
         "actionAtClosing": "عند إغلاق النافذة",
         "autoStart": "البدء عند تسجيل الدخول",
+        "autoStartMsg": "يتصل من جديد إذا كان متصلًا عند إغلاق التطبيق",
         "silentStart": "البدء في الخلفية",
+        "trayModeLetter": "إظهار الوضع على أيقونة شريط النظام",
+        "trayModeLetterMsg": "عند الاتصال، يُظهر حرف صغير الوضع: V لوضع VPN، وP للبروكسي، وS لبروكسي النظام، وR للراوتر",
         "ignoreBatteryOptimizations": "تجاهل تحسينات البطارية",
         "ignoreBatteryOptimizationsMsg": "إزالة القيود للحصول على أفضل أداء للـ VPN",
         "memoryLimit": "حد الذاكرة",
@@ -841,7 +854,8 @@
             "msg": "يضيف درعًا إضافيًا للحفاظ على خصوصية بياناتك، حتى لو كان ملفك الشخصي الرئيسي غير موثوق به"
           },
           "mainProfile": {
-            "title": "الملف الشخصي الرئيسي"
+            "title": "الملف الشخصي الرئيسي",
+            "ownChain": "لهذا الملف الشخصي إعداده الخاص"
           },
           "unblocker": {
             "title": "أداة فك الحظر",
@@ -1307,6 +1321,7 @@
       "keepingAnswering": "تعمل العاملة فقط",
       "answering": "عاملة",
       "everyOne": "الكل",
+      "keepingFirst": "تعمل أول $n عاملة، والبقية متوقفة",
       "quick": "اختبار سريع",
       "quickHint": "يتوقف عند العثور على الأسرع",
       "quickHelp": "ماذا يفعل؟",
@@ -1599,6 +1614,10 @@
       "missingPrivilegeMsg": "لا يمكن بدء وضع الـ VPN. أعد تشغيل التطبيق كمسؤول أو غيّر وضع الخدمة.",
       "tunAddressInUse": "يوجد VPN آخر نشط",
       "tunAddressInUseMsg": "لا يمكن بدء وضع الـ VPN. أوقف تشغيل الـ VPN الآخر أو غيّر وضع الخدمة.",
+      "portUnavailable": "المنفذ ${port} غير متاح",
+      "portUnavailableMsg": "يستخدمه النظام أو تطبيق آخر. اختر منفذًا آخر في الإعدادات.",
+      "portUnavailableOffer": "يستخدمه النظام أو تطبيق آخر. يمكن لـ Hiddify استخدام المنفذ ${newPort} بدلًا منه. التطبيقات والأجهزة التي أعددتها بالمنفذ ${port} تحتاج إلى المنفذ الجديد.",
+      "usePort": "استخدام المنفذ ${port}",
       "invalidConfigOptions": "خيارات تكوين غير صالحة",
       "invalidConfig": "تكوين غير صالح",
       "missingConfig": "إعدادات هذا الملف الشخصي مفقودة. حدّث الملف الشخصي أو أضفه مرة أخرى."

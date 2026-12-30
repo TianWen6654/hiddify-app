@@ -30,9 +30,24 @@ abstract interface class ProxyRepository {
   /// search on with no time limit.
   TaskEither<ProxyFailure, Unit> startDeepSearch(String tag);
 
+  /// Answers the form [id] the VPN server of [tag] waits with (OutboundInfo.authChallenge); [values] are by
+  /// their field's key; [browser] instead for a sign-in on a web page.
+  TaskEither<ProxyFailure, Unit> answerAuthChallenge(
+    String tag,
+    String id,
+    Map<String, String> values, {
+    AuthBrowserResult? browser,
+  });
+
+  /// The port of the proxy the sign-in page of [tag] goes through, open while the stream is listened to.
+  Stream<int> signInProxy(String tag, String id);
+
   /// Checks which services work through [tag], on request only; the report comes again as each
   /// service answers.
   Stream<ServiceCheckReport> checkServices(String tag);
+
+  /// The tag the running proxy [tag] has in [config], the content of its profile as saved.
+  TaskEither<ProxyFailure, String> tagInProfile(String tag, String config);
 }
 
 class ProxyRepositoryImpl with ExceptionHandler, InfraLogger implements ProxyRepository {
@@ -67,10 +82,11 @@ class ProxyRepositoryImpl with ExceptionHandler, InfraLogger implements ProxyRep
         if (result.isRight()) await rememberPick(groupTag, outboundTag);
         return result;
       } on GrpcError catch (e) {
-        // The core selects before the slow part of its answer, so a late answer is no refusal: were
-        // the pick before this one kept, the next connection would go back to it.
-        if (e.code == StatusCode.deadlineExceeded) await rememberPick(groupTag, outboundTag);
-        rethrow;
+        // The core selects before the slow part of its answer, so a late answer is no refusal: shown as
+        // one, the page went back to a proxy that is not in use, and so did the next connection.
+        if (e.code != StatusCode.deadlineExceeded) rethrow;
+        await rememberPick(groupTag, outboundTag);
+        return right(unit);
       }
     }, ProxyUnexpectedFailure.new);
   }
@@ -132,5 +148,29 @@ class ProxyRepositoryImpl with ExceptionHandler, InfraLogger implements ProxyRep
   }
 
   @override
+  TaskEither<ProxyFailure, Unit> answerAuthChallenge(
+    String tag,
+    String id,
+    Map<String, String> values, {
+    AuthBrowserResult? browser,
+  }) {
+    return exceptionHandler(
+      () => singbox.answerAuthChallenge(tag, id, values, browser: browser).mapLeft(ProxyUnexpectedFailure.new).run(),
+      ProxyUnexpectedFailure.new,
+    );
+  }
+
+  @override
+  Stream<int> signInProxy(String tag, String id) => singbox.signInProxy(tag, id);
+
+  @override
   Stream<ServiceCheckReport> checkServices(String tag) => singbox.checkServices(tag);
+
+  @override
+  TaskEither<ProxyFailure, String> tagInProfile(String tag, String config) {
+    return exceptionHandler(
+      () => singbox.tagInProfile(tag, config).mapLeft(ProxyUnexpectedFailure.new).run(),
+      ProxyUnexpectedFailure.new,
+    );
+  }
 }

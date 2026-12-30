@@ -63,7 +63,11 @@ the sing-box config from it. App-only preferences (window, language, intro, …)
    NextDNS over DoH can stop being used after one failure (#3058). With it, names do not resolve while
    that server does not answer. The direct DNS keeps its fallbacks. A profile cannot change it, and its own
    `remote-dns-address` is not applied while it is on.
-9. `tls-tricks` (the TLS tricks page): the fragment (`enable-fragment`, with `fragment-packets`: `tlshello` for the
+9. `suggest-exit-time-zone` (off by default, `ConfigOptions.suggestExitTimeZone`, on the kill switch page;
+   app only, the core has no such option): the leak test names the time zone of the exit when the
+   device's differs, and runs again when the exit changes while its page is open. It works with the kill
+   switch off too, and an imported options file never turns it on. The app never changes the time zone.
+10. `tls-tricks` (the TLS tricks page): the fragment (`enable-fragment`, with `fragment-packets`: `tlshello` for the
    ClientHello alone or `1-1` to `1-5` for the first packets of a connection, `fragment-size`, `fragment-sleep`)
    and the mixed-case SNI go on every proxy with TLS over TCP, with or without a transport. QUIC proxies and
    VLESS REALITY are left out, and a fragment in a proxy's own link wins. The SNI spoof is left out of a
@@ -95,6 +99,14 @@ is stored with `!` before it (`TunExcludedRange`). Tailscale's ranges are offere
 on ones go to the core as `route-exclude-address`, which ignores them behind the kill switch and on
 a Linux TUN without auto redirect.
 
+In router mode the page also has the "Start at login" switch of the General page (`AutoStartTile`): a
+device that serves a network has to come back by itself. At start the app connects again when it was
+connected as it quit (`ConnectionNotifier.restoreConnectionOnStartup`). Login here is the desktop's: a
+device nobody logs in to runs the core's command line as a service instead (hiddify-core
+`docs/router-mode.md`). In an AppImage the login entry starts the AppImage file, not the program in its
+temporary mount (`appImageExec`), and an old entry is rewritten once. An installed copy that another AppImage
+started, such as an editor, inherits `APPIMAGE`: it counts only for a program inside its `APPDIR` (`runningAppImage`).
+
 Under Apple's kill switch (`CoreInterface.killSwitchBySystem`: iOS, and macOS with a VPN profile) the
 System and Mixed TUN implementations cannot run. `TunImplementationTile` then offers only the other
 two and says why; a stored System or Mixed stays stored and comes back when the kill switch is off.
@@ -113,8 +125,11 @@ user just changed decides between the two ways below. A setting changed while di
 there, as on iOS such a start uses what the core was last sent. The reload sends all the options, so it is
 applied then too; when it changes the TUN the core refuses the hot reload and is restarted.
 
+Changes that come while one is applied (an options file sets many) are applied together after it. On Android
+App-based routing is followed too: its switch, its mode and its list restart the core, which reads them as it opens the TUN.
+
 - A change of `enable-tun`, `router-mode` or `network-bonding`: a full stop, wait for Disconnected (at most 15 s),
-  and start again.
+  and start again. The kill switch stays closed in between, unless the new mode has none.
 - Anything else: `ConnectionNotifier.reconnect` → `HiddifyCoreService.reload`, a hot reload, with a
   restart when the core cannot hot-reload it. In the iOS VPN, which has 50 MB, that is also the case for
   another profile and for one of 128 KB or more, unless neither the profile nor the settings changed: a
@@ -165,15 +180,41 @@ applied then too; when it changes the TUN the core refuses the hot reload and is
   connection on the shared ports: a change of network needs no reconnect. The Wi-Fi network is
   known on Windows and Linux only, so the setting shows there only ([desktop control](desktop-control.md)).
 
+## A chain per subscription
+
+A profile can have its own chain, over the settings' one (`ConfigOptions.chainStatus`):
+
+- what the user chose in its details (`ProfileChainSection`, saved as `UserOverride.chain`): off, extra
+  security or the unblocker;
+- while they chose nothing, the extra security mode it asks for (`ProfileParser.askedExtraSecurity`: the
+  `extra-security` header, or the mode a free profile was added with). A subscription can not ask for the
+  unblocker or for off.
+
+`ProfileParser.profileOverride` sends it to the core as `chain-status`. A chain the user chose takes its mode
+(WARP, Psiphon, a profile) and that mode's options from the settings, unless the user also picked a profile for
+its hop there (`OwnHopProfileTile`, saved as `UserOverride.chainProfileId`). That one is sent as `mode: profile` and
+`profile.id` of the chain that is on, over the settings' hop, so two profiles can go through two different ones. It
+stays saved while the chain is off. Choosing WARP or Psiphon in the quick settings drops it, and deleting the
+picked profile puts the settings' hop back (`ProfilesNotifier`). While the active profile has one, the chain page
+shows and changes that one and `ChainProfileNotifier` gives it; neither writes it to the settings.
+
+`activeChainProvider` is the chain the active profile runs with. Everything that shows or acts on the chain (the
+quick settings, the chain page, the home card and its ping, the widgets) reads it, not `ConfigOptions.chainStatus`.
+`ChainSwitch` changes the chain: in the profile when it has its own, and connects again once the new mode is saved too; otherwise in the settings.
+The chain page says so when the active profile has its own. The terms of WARP and Psiphon are asked for as the
+choice is made (`askChainTerms`), and again at connect while they are not agreed to.
+
 ## Chain hop from another subscription
 
-Extra Security and Unblocker offer a third mode, `ChainMode.profile` (chain options page), that takes the
-hop's proxies from another subscription. The setting keeps only the profile's id
+Extra Security and Unblocker offer a third mode, `ChainMode.profile` (chain options page, or one profile's
+details), that takes the hop's proxies from another subscription. The setting keeps only the profile's id
 (`extra-security.profile.id`, `unblocker.profile.id`). As the options are sent to the core,
 `ConnectionRepositoryImpl.withChainProfileContent` adds that profile's stored config
 (`configs/<id>.json`, the output of the core's `Parse`) as `profile.content`: the desktop service and
 the macOS extension cannot read the app's folders. The kept snapshot (`configOptionsSnapshot`) has no
-content, so settings comparisons are not affected.
+content, so settings comparisons are not affected. Beside it goes `profile.filter`, which of that profile's proxies the
+hop runs: a filter of its own (see [proxies-and-stats.md](proxies-and-stats.md#filter)), set on the proxies page and in
+the chain options (`HopFilterTile`).
 
 The core (`chain_profile.go`) reads that config as it reads the main profile and patches its proxies
 with the same settings. It builds a group from them: a lowest-delay "auto" balancer and a selector over
